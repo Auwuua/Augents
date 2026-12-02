@@ -61,6 +61,7 @@ import { getAgentMailbox } from './mailbox/index.js';
 import { stopTypingRefresh } from './modules/typing/index.js';
 import { log } from './log.js';
 import { validateAdditionalMounts } from './modules/mount-security/index.js';
+import { AGENT_RUNNER_SOURCE_DIR, SHARED_SKILLS_DIR } from './paths.js';
 // Provider contracts use a separate barrel so update-skills identity detection
 // remains tied to src/providers/index.ts.
 import './provider-contracts/index.js';
@@ -1178,8 +1179,6 @@ export async function buildMounts(
   providerContribution: ProviderContainerContribution,
   providerSurfaces?: ProviderSpawnRealization,
 ): Promise<VolumeMount[]> {
-  const projectRoot = process.cwd();
-
   const contract = getProviderHostContract(provider);
   // Undeclared payloads stay on the legacy capability gate. Declared payloads
   // are realized below from their contract.
@@ -1332,9 +1331,8 @@ export async function buildMounts(
   }
 
   // Shared agent-runner source — read-only, same code for all groups.
-  const agentRunnerSrc = path.join(projectRoot, 'container', 'agent-runner', 'src');
   mounts.push({
-    hostPath: agentRunnerSrc,
+    hostPath: AGENT_RUNNER_SOURCE_DIR,
     containerPath: '/app/src',
     readonly: true,
     mountClass: 'install-surface',
@@ -1342,10 +1340,9 @@ export async function buildMounts(
   });
 
   // Shared skills — read-only, symlinks in .claude-shared/skills/ point here.
-  const skillsSrc = path.join(projectRoot, 'container', 'skills');
-  if (fs.existsSync(skillsSrc)) {
+  if (fs.existsSync(SHARED_SKILLS_DIR)) {
     mounts.push({
-      hostPath: skillsSrc,
+      hostPath: SHARED_SKILLS_DIR,
       containerPath: '/app/skills',
       readonly: true,
       mountClass: 'install-surface',
@@ -1590,11 +1587,10 @@ export function syncSkillSymlinks(
  * from `container/skills/` so newly-added upstream skills appear automatically.
  */
 function selectedSkillNames(containerConfig: import('./container-config.js').ContainerConfig): string[] {
-  const sharedSkillsDir = path.join(process.cwd(), 'container', 'skills');
-  const available = fs.existsSync(sharedSkillsDir)
-    ? fs.readdirSync(sharedSkillsDir).filter((e) => {
+  const available = fs.existsSync(SHARED_SKILLS_DIR)
+    ? fs.readdirSync(SHARED_SKILLS_DIR).filter((e) => {
         try {
-          return fs.statSync(path.join(sharedSkillsDir, e)).isDirectory();
+          return fs.statSync(path.join(SHARED_SKILLS_DIR, e)).isDirectory();
         } catch {
           return false;
         }

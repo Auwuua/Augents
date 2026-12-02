@@ -2,9 +2,9 @@
 #
 # ncl — NanoClaw CLI launcher.
 #
-# Resolves the project root from this script's location, cd's there so the
-# host-resolved DATA_DIR matches the running host, and execs the TS entry
-# via tsx. Symlink this file into a directory on your PATH (or alias `ncl`
+# Runs the TS entry from the source checkout. NANOCLAW_DEPLOYMENT_ROOT selects
+# a separate deployment. Relative paths are resolved from the caller.
+# Symlink this file into a directory on your PATH (or alias `ncl`
 # to its full path) to invoke from anywhere:
 #
 #   ln -s "$(pwd)/bin/ncl" /usr/local/bin/ncl
@@ -14,14 +14,18 @@
 set -euo pipefail
 
 SCRIPT="${BASH_SOURCE[0]}"
-# Resolve symlinks so PROJECT_ROOT points at the real checkout.
+# Resolve symlinks so SOURCE_ROOT points at the real checkout.
 while [ -h "$SCRIPT" ]; do
   DIR="$(cd -P "$(dirname "$SCRIPT")" && pwd)"
   SCRIPT="$(readlink "$SCRIPT")"
   [[ "$SCRIPT" != /* ]] && SCRIPT="$DIR/$SCRIPT"
 done
 SCRIPT_DIR="$(cd -P "$(dirname "$SCRIPT")" && pwd)"
-PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
+SOURCE_ROOT="$(dirname "$SCRIPT_DIR")"
 
-cd "$PROJECT_ROOT"
+if [[ -n "${NANOCLAW_DEPLOYMENT_ROOT:-}" && "$NANOCLAW_DEPLOYMENT_ROOT" != /* ]]; then
+  export NANOCLAW_DEPLOYMENT_ROOT="$(pwd -P)/$NANOCLAW_DEPLOYMENT_ROOT"
+fi
+
+cd "$SOURCE_ROOT"
 exec pnpm exec tsx src/cli/client.ts "$@"

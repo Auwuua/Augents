@@ -23,6 +23,7 @@ import { parseSkillSelection, sanitizeStoredMcpServers } from './container-confi
 import { getContainerConfig } from './db/container-configs.js';
 import { readGroupPersona } from './group-persona.js';
 import { log } from './log.js';
+import { AGENT_RUNNER_SOURCE_DIR, SHARED_SKILLS_DIR, SOURCE_ROOT } from './paths.js';
 import type { AgentGroup } from './types.js';
 
 /** One `# <name>` block of the composed document. */
@@ -81,7 +82,7 @@ export interface ProjectDocSpec {
   maxBytes?: number;
 }
 
-/** The canonical instruction template, relative to the project root. */
+/** The canonical instruction template, relative to the source root. */
 export const BASE_INSTRUCTIONS_PATH = path.join('container', 'CLAUDE.md');
 
 /** Placeholder inside the canon's Memory section for the provider override-files note. */
@@ -155,10 +156,6 @@ const BASE_DOC_SECTION = 'NanoClaw Runtime Contract';
 // scheduling teaches `ncl tasks`.
 const NCL_DEPENDENT_MODULES = new Set(['cli', 'scheduling']);
 
-// Resolved at call time (process.cwd() = project root) so tests can swap cwd.
-const MCP_TOOLS_HOST_SUBPATH = path.join('container', 'agent-runner', 'src', 'mcp-tools');
-const SKILLS_HOST_SUBPATH = path.join('container', 'skills');
-
 /**
  * Regenerate `groups/<folder>/<spec.fileName>` from every instruction source
  * the group has switched on. Deterministic: same inputs, same file.
@@ -192,14 +189,14 @@ export async function composeGroupProjectDoc(
   if (persona) push('Persona', persona);
 
   const legacySpec = spec.baseDocPath !== undefined;
-  const baseDoc = path.resolve(process.cwd(), spec.baseDocPath ?? BASE_INSTRUCTIONS_PATH);
+  const baseDoc = path.resolve(SOURCE_ROOT, spec.baseDocPath ?? BASE_INSTRUCTIONS_PATH);
   if (fs.existsSync(baseDoc)) {
     const template = fs.readFileSync(baseDoc, 'utf-8');
     push(BASE_DOC_SECTION, legacySpec ? template : renderBaseInstructions(template, spec.instructions));
   } else {
     // Tolerated (a partial checkout has no template yet) but never silent:
     // losing the runtime contract with no signal is the exact shape of the bug
-    // this composer replaced, and it is also what a wrong-cwd host looks like.
+    // this composer replaced.
     log.warn('Project document composed without its base document', {
       file: spec.fileName,
       group: group.name,
@@ -215,7 +212,7 @@ export async function composeGroupProjectDoc(
   // Module instructions — every MCP/CLI module shipping a sibling
   // `<name>.instructions.md`, describing how to use that module's tools.
   const cliDisabled = configRow?.cli_scope === 'disabled';
-  const mcpToolsHostDir = path.join(process.cwd(), MCP_TOOLS_HOST_SUBPATH);
+  const mcpToolsHostDir = path.join(AGENT_RUNNER_SOURCE_DIR, 'mcp-tools');
   if (fs.existsSync(mcpToolsHostDir)) {
     for (const entry of fs.readdirSync(mcpToolsHostDir).sort()) {
       const match = entry.match(/^(.+)\.instructions\.md$/);
@@ -230,7 +227,7 @@ export async function composeGroupProjectDoc(
   // discovery; its `instructions.md` has to be in context before the agent
   // knows it needs it, because a prohibition cannot be lazily loaded. Same
   // selection as the links the runner plants — one parse, see above.
-  const skillsHostDir = path.join(process.cwd(), SKILLS_HOST_SUBPATH);
+  const skillsHostDir = SHARED_SKILLS_DIR;
   if (fs.existsSync(skillsHostDir)) {
     for (const skillName of fs.readdirSync(skillsHostDir).sort()) {
       if (selectedSkills !== 'all' && !selectedSkills.includes(skillName)) continue;

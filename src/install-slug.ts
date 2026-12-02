@@ -1,22 +1,24 @@
 /**
- * Per-checkout install identifiers. Lets two NanoClaw installs coexist on
+ * Per-deployment install identifiers. Lets two NanoClaw installs coexist on
  * one host without clobbering each other's service registration or the
  * shared `nanoclaw-agent:latest` docker image tag.
  *
- * Slug is sha1(projectRoot)[:8] — deterministic per checkout path, stable
+ * Slug is sha1(deploymentRoot)[:8] — deterministic per deployment path, stable
  * across re-runs, unique enough across installs.
  *
- * NANOCLAW_INSTALL_ID overrides the cwd derivation for deployments where
- * the checkout path is not a stable identity (copied or ephemeral trees), so
+ * NANOCLAW_INSTALL_ID overrides the path derivation for deployments where
+ * the deployment path is not a stable identity (copied or ephemeral trees), so
  * identity can come from the environment instead. The value flows into
  * docker labels, image names, and service unit names — hence the
  * conservative charset. Unset = today's behavior, byte-identical.
  */
 import { createHash } from 'crypto';
 
+import { getDeploymentRoot } from './paths.js';
+
 const INSTALL_ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 
-export function getInstallSlug(projectRoot: string = process.cwd()): string {
+export function getInstallSlug(deploymentRoot: string = getDeploymentRoot()): string {
   const override = process.env.NANOCLAW_INSTALL_ID;
   if (override) {
     if (!INSTALL_ID_PATTERN.test(override)) {
@@ -24,7 +26,7 @@ export function getInstallSlug(projectRoot: string = process.cwd()): string {
     }
     return override;
   }
-  return createHash('sha1').update(projectRoot).digest('hex').slice(0, 8);
+  return createHash('sha1').update(deploymentRoot).digest('hex').slice(0, 8);
 }
 
 /** launchd Label + plist basename. e.g. `com.nanoclaw-v2-ab12cd34`. */

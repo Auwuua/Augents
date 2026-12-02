@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -43,6 +43,7 @@ function runShell(fn: string, override: string) {
       ...process.env,
       PROJECT_ROOT: '/some/checkout',
       NANOCLAW_PROJECT_ROOT: '/some/checkout',
+      NANOCLAW_DEPLOYMENT_ROOT: '',
       NANOCLAW_INSTALL_ID: override,
     },
   });
@@ -73,6 +74,98 @@ describe('shell install identity parity', () => {
   );
 });
 
+describe('container/build.sh and the Host default image', () => {
+  it.each([
+    { mode: 'single-directory', override: '', command: 'build' },
+    { mode: 'absolute', override: '', command: 'build' },
+    { mode: 'relative', override: '', command: 'build' },
+    { mode: 'relative', override: 'prod-eks_1', command: 'build' },
+    { mode: 'relative', override: '', command: 'pull' },
+  ] as const)('agree with a $mode path, override "$override", and $command', ({ mode, override, command }) => {
+    const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'nanoclaw-image-name-')));
+    try {
+      const checkout = path.join(root, 'checkout');
+      const caller = path.join(root, 'third directory');
+      const deployment = path.join(root, 'private deployment');
+      for (const dir of [caller, deployment, path.join(checkout, 'container'), path.join(checkout, 'setup/lib')]) {
+        mkdirSync(dir, { recursive: true });
+      }
+      for (const file of ['container/build.sh', 'container/pull.sh', 'setup/lib/install-slug.sh']) {
+        copyFileSync(fileURLToPath(new URL(`../${file}`, import.meta.url)), path.join(checkout, file));
+      }
+      writeFileSync(
+        path.join(deployment, '.env'),
+        'INSTALL_CJK_FONTS=true\nNANOCLAW_AGENT_IMAGE_REF=fixture.invalid/agent:test\n',
+      );
+      const runtime = path.join(root, 'runtime');
+      const argsFile = path.join(root, 'runtime-args');
+      writeFileSync(
+        runtime,
+        `#!/bin/bash
+case "$1" in
+  version) printf 'amd64\\n' ;;
+  image) if [ "$4" = '{{.Architecture}}' ]; then printf 'amd64\\n'; fi ;;
+  build|tag) printf '%s\\n' "$PWD" "$@" > "$ARGS_FILE" ;;
+  *) exit 1 ;;
+esac
+`,
+        { mode: 0o755 },
+      );
+      const deploymentPaths = {
+        'single-directory': '',
+        absolute: `${deployment}/./`,
+        relative: '../private deployment/unused/../',
+      };
+      const env = {
+        PATH: '/usr/bin:/bin',
+        HOME: root,
+        CONTAINER_RUNTIME: runtime,
+        ARGS_FILE: argsFile,
+        NANOCLAW_DEPLOYMENT_ROOT: deploymentPaths[mode],
+        NANOCLAW_INSTALL_ID: override,
+      };
+      const script = spawnSync('bash', [path.join(checkout, 'container/build.sh'), command], {
+        cwd: caller,
+        env,
+        encoding: 'utf8',
+      });
+      expect(script.status, script.stderr).toBe(0);
+      const host = spawnSync(
+        process.execPath,
+        [
+          '--import',
+          import.meta.resolve('tsx'),
+          '--input-type=module',
+          '-e',
+          'const { getDefaultContainerImage } = await import(process.argv[1]); console.log(getDefaultContainerImage());',
+          new URL('./install-slug.ts', import.meta.url).href,
+        ],
+        { cwd: mode === 'single-directory' ? checkout : caller, env, encoding: 'utf8' },
+      );
+      expect(host.status, host.stderr).toBe(0);
+      const label = host.stdout.trimEnd();
+      expect(label).toMatch(/^nanoclaw-agent-v2-[a-z0-9_-]+:latest$/);
+      if (override) expect(label).toBe(`nanoclaw-agent-v2-${override}:latest`);
+      const [context, ...args] = readFileSync(argsFile, 'utf8').trimEnd().split('\n');
+      expect(context).toBe(path.join(checkout, 'container'));
+      if (command === 'pull') {
+        expect(args).toEqual(['tag', 'fixture.invalid/agent:test', label]);
+      } else {
+        expect(args).toEqual([
+          'build',
+          ...(mode === 'single-directory' ? [] : ['--build-arg', 'INSTALL_CJK_FONTS=true']),
+          '-t',
+          label,
+          '.',
+        ]);
+      }
+      expect(script.stdout).toContain(`Image: ${label}\n`);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('nanoclaw.sh --uninstall without dependencies', () => {
   // A copy with no node_modules takes the manual cleanup-guidance branch.
   function runUninstall(override: string) {
@@ -83,7 +176,7 @@ describe('nanoclaw.sh --uninstall without dependencies', () => {
       copyFileSync(shellHelper, path.join(root, 'setup', 'lib', 'install-slug.sh'));
       return spawnSync('bash', [path.join(root, 'nanoclaw.sh'), '--uninstall'], {
         encoding: 'utf8',
-        env: { ...process.env, NANOCLAW_INSTALL_ID: override },
+        env: { ...process.env, NANOCLAW_DEPLOYMENT_ROOT: '', NANOCLAW_INSTALL_ID: override },
       });
     } finally {
       rmSync(root, { recursive: true, force: true });

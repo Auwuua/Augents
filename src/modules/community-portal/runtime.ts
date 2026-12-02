@@ -15,6 +15,7 @@ import {
   readJson,
 } from '../../community-portal/index.js';
 import { launchSlackJob, readSlackJob } from '../../community-portal/slack-job.js';
+import { getDeploymentRoot } from '../../paths.js';
 
 /**
  * Keeps a running host connected to its account cell for as long as the
@@ -49,7 +50,7 @@ interface Identity {
 const RECONCILE_INTERVAL_MS = 60_000;
 
 export function startPortalRuntime({
-  root = process.cwd(),
+  root = getDeploymentRoot(),
   homeDir,
   signal,
   log = () => {},

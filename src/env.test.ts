@@ -1,7 +1,7 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { envValue, readEnvFile } from './env.js';
 
@@ -49,5 +49,16 @@ describe('envValue', () => {
   it('keeps = inside the value', () => {
     write('TOKEN=abc=def==\n');
     expect(envValue('TOKEN', root)).toBe('abc=def==');
+  });
+
+  it('reads the deployment selected by the process environment', () => {
+    write('ASSISTANT_NAME=Fixture\nNANOCLAW_DEPLOYMENT_ROOT=/elsewhere\n');
+    vi.stubEnv('NANOCLAW_DEPLOYMENT_ROOT', root);
+    try {
+      expect(envValue('ASSISTANT_NAME')).toBe('Fixture');
+      expect(envValue('ASSISTANT_NAME', path.join(root, 'missing'))).toBeUndefined();
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });

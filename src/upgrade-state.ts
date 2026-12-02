@@ -17,6 +17,7 @@ import { execFileSync } from 'child_process';
 
 import { DATA_DIR } from './config.js';
 import { log } from './log.js';
+import { SOURCE_ROOT } from './paths.js';
 
 export interface UpgradeState {
   version: string;
@@ -39,23 +40,23 @@ const MARKER_PATH = path.join(DATA_DIR, 'upgrade-state.json');
 const FIX_COMMAND = 'pnpm exec tsx scripts/upgrade-state.ts set';
 
 /** Version the running code declares, read from package.json. */
-export function getCodeVersion(projectRoot: string = process.cwd()): string {
-  const pkgPath = path.join(projectRoot, 'package.json');
+export function getCodeVersion(sourceRoot: string = SOURCE_ROOT): string {
+  const pkgPath = path.join(sourceRoot, 'package.json');
   const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: string };
   if (!pkg.version) throw new Error(`No version field in ${pkgPath}`);
   return pkg.version;
 }
 
 /** Git identity of the exact checkout the host is about to run. */
-export function getCodeIdentity(projectRoot: string = process.cwd()): CodeIdentity {
+export function getCodeIdentity(sourceRoot: string = SOURCE_ROOT): CodeIdentity {
   const git = (rev: string): string =>
     execFileSync('git', ['rev-parse', '--verify', rev], {
-      cwd: projectRoot,
+      cwd: sourceRoot,
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'ignore'],
     }).trim();
 
-  const version = getCodeVersion(projectRoot);
+  const version = getCodeVersion(sourceRoot);
   try {
     return { version, commit: git('HEAD'), tree: git('HEAD^{tree}') };
   } catch {
@@ -95,6 +96,7 @@ export function writeUpgradeState(opts: {
   via: string;
   channel?: string;
   ref?: string;
+  /** Explicit single-directory checkout for callers operating on another install. */
   projectRoot?: string;
 }): UpgradeState {
   const identity = getCodeIdentity(opts.projectRoot);

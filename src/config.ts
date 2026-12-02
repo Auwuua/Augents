@@ -4,7 +4,10 @@ import path from 'path';
 
 import { readEnvFile } from './env.js';
 import { getContainerImageBase, getDefaultContainerImage, getInstallSlug } from './install-slug.js';
+import { getDeploymentRoot } from './paths.js';
 import { isValidTimezone } from './timezone.js';
+
+const DEPLOYMENT_ROOT = getDeploymentRoot();
 
 // Read config values from .env (falls back to process.env).
 const envConfig = readEnvFile([
@@ -65,32 +68,30 @@ export const FAST_MODE = ['1', 'true'].includes(
 export const ASSISTANT_HAS_OWN_NUMBER =
   (process.env.ASSISTANT_HAS_OWN_NUMBER || envConfig.ASSISTANT_HAS_OWN_NUMBER) === 'true';
 
-// Absolute paths needed for container mounts
-const PROJECT_ROOT = process.cwd();
 const HOME_DIR = process.env.HOME || os.homedir();
 
 // Mount security: allowlist stored OUTSIDE project root, never mounted into containers
 export const MOUNT_ALLOWLIST_PATH = path.join(HOME_DIR, '.config', 'nanoclaw', 'mount-allowlist.json');
 export const SENDER_ALLOWLIST_PATH = path.join(HOME_DIR, '.config', 'nanoclaw', 'sender-allowlist.json');
-export const STORE_DIR = path.resolve(PROJECT_ROOT, 'store');
-export const GROUPS_DIR = path.resolve(PROJECT_ROOT, 'groups');
-export const DATA_DIR = path.resolve(PROJECT_ROOT, 'data');
+export const STORE_DIR = path.join(DEPLOYMENT_ROOT, 'store');
+export const GROUPS_DIR = path.join(DEPLOYMENT_ROOT, 'groups');
+export const DATA_DIR = path.join(DEPLOYMENT_ROOT, 'data');
 export const CENTRAL_DB_PATH = path.join(DATA_DIR, 'v2.db');
 // Local agent-template library: ships with only a README; setup and create_agent
 // copy library templates in (gitignored). Resolved once at load. Override to
 // another LOCAL path via NANOCLAW_TEMPLATES_DIR; never a remote URL or an ncl flag.
 export const TEMPLATES_DIR = process.env.NANOCLAW_TEMPLATES_DIR
   ? path.resolve(process.env.NANOCLAW_TEMPLATES_DIR)
-  : path.resolve(PROJECT_ROOT, 'templates');
+  : path.join(DEPLOYMENT_ROOT, 'templates');
 
-// Per-checkout image tag so two installs on the same host don't share
+// Per-deployment image tag so two installs on the same host don't share
 // `nanoclaw-agent:latest` and clobber each other on rebuild.
-export const CONTAINER_IMAGE_BASE = process.env.CONTAINER_IMAGE_BASE || getContainerImageBase(PROJECT_ROOT);
-export const CONTAINER_IMAGE = process.env.CONTAINER_IMAGE || getDefaultContainerImage(PROJECT_ROOT);
+export const CONTAINER_IMAGE_BASE = process.env.CONTAINER_IMAGE_BASE || getContainerImageBase(DEPLOYMENT_ROOT);
+export const CONTAINER_IMAGE = process.env.CONTAINER_IMAGE || getDefaultContainerImage(DEPLOYMENT_ROOT);
 // Install slug — the session key's install component, stamped onto every
 // runtime object via the canonical `nanoclaw-install` label so adoption and
 // reaping only ever see this install's sessions, not a peer's.
-export const INSTALL_SLUG = getInstallSlug(PROJECT_ROOT);
+export const INSTALL_SLUG = getInstallSlug(DEPLOYMENT_ROOT);
 export const CONTAINER_INSTALL_LABEL = `nanoclaw-install=${INSTALL_SLUG}`;
 // Per-container resource caps, passed through to `docker run`. Default empty =
 // no flag added = today's unbounded behavior (don't OOM existing OSS workloads).

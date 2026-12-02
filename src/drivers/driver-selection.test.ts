@@ -28,6 +28,7 @@ import {
 // selection module having been evaluated first.
 import { listSessionDriverKinds, registerSessionDriver } from './driver-registry.js';
 import { log } from '../log.js';
+import { SOURCE_ROOT } from '../paths.js';
 import type { MountPolicy, SessionDriver } from './types.js';
 
 let cwd: string;
@@ -208,7 +209,7 @@ describe('mountPolicy', () => {
     // Named, not just counted: nothing mounts container/CLAUDE.md any more, so
     // the only thing keeping an operator additionalMount of it read-only is its
     // presence here. A bare length check would be "fixed" by editing the number.
-    expect(policy.surfaceRoots).toContain(path.join(process.cwd(), 'container', 'CLAUDE.md'));
+    expect(policy.surfaceRoots).toContain(path.join(SOURCE_ROOT, 'container', 'CLAUDE.md'));
   });
 });
 

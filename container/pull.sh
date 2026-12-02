@@ -6,7 +6,7 @@
 # host spawns `nanoclaw-agent-v2-<slug>:latest` exactly as it does after
 # ./container/build.sh, and derived per-group images keep building with no network.
 #
-# Settings — caller's env wins, then ../.env, matching build.sh:
+# Settings — caller's env wins, then the deployment .env, matching build.sh:
 #
 #   NANOCLAW_AGENT_IMAGE_REF        What to acquire. Pin by digest so the bytes
 #                                   landing under the local tag are the ones you
@@ -32,23 +32,24 @@ set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
-cd "$SCRIPT_DIR"
 
 # Same slug derivation as build.sh — the local tag has to be the one the host
 # already spawns (src/config.ts CONTAINER_IMAGE).
 # shellcheck source=../setup/lib/install-slug.sh
 source "$PROJECT_ROOT/setup/lib/install-slug.sh"
+DEPLOYMENT_ROOT="$(_nanoclaw_deployment_root "$PROJECT_ROOT")"
 IMAGE_NAME="$(container_image_base)"
+cd "$SCRIPT_DIR"
 TAG="${1:-latest}"
 LOCAL_REF="${IMAGE_NAME}:${TAG}"
 CONTAINER_RUNTIME="${CONTAINER_RUNTIME:-docker}"
 
 # Caller's env takes precedence; fall back to .env.
 read_env_setting() {
-    if [ ! -f "$PROJECT_ROOT/.env" ]; then
+    if [ ! -f "$DEPLOYMENT_ROOT/.env" ]; then
         return 0
     fi
-    grep "^$1=" "$PROJECT_ROOT/.env" | tail -n1 | cut -d= -f2- | tr -d '"' | tr -d "'" | tr -d '[:space:]'
+    grep "^$1=" "$DEPLOYMENT_ROOT/.env" | tail -n1 | cut -d= -f2- | tr -d '"' | tr -d "'" | tr -d '[:space:]'
 }
 
 # The committed pin, last in the precedence chain. setup/lib/version-pins.ts

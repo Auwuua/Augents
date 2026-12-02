@@ -7,8 +7,35 @@
 #   unit=$(systemd_unit)          # nanoclaw-v2-<slug>
 #   image=$(container_image_base) # nanoclaw-agent-v2-<slug>
 #
-# NANOCLAW_INSTALL_ID overrides the slug; otherwise it is sha1(PROJECT_ROOT)[:8] — must match the TS helper exactly so both
-# halves of setup name things consistently.
+# NANOCLAW_INSTALL_ID overrides the slug. Otherwise hash the resolved
+# deployment path, or use the legacy checkout path when none is configured.
+
+_nanoclaw_deployment_root() {
+  local root="${NANOCLAW_DEPLOYMENT_ROOT:-}"
+  if [ -z "$root" ]; then
+    printf '%s' "$1"
+    return
+  fi
+  case "$root" in
+    /*) ;;
+    *) root="$(pwd -P)/$root" ;;
+  esac
+
+  # Match Node's path.resolve lexically, including paths that do not exist yet
+  # and symlink components that must keep their original names.
+  local remaining="${root#/}" component resolved=""
+  while [ -n "$remaining" ]; do
+    component="${remaining%%/*}"
+    case "$component" in
+      ''|.) ;;
+      ..) resolved="${resolved%/*}" ;;
+      *) resolved="$resolved/$component" ;;
+    esac
+    if [ "$remaining" = "$component" ]; then break; fi
+    remaining="${remaining#*/}"
+  done
+  printf '%s' "${resolved:-/}"
+}
 
 _nanoclaw_install_slug() {
   local override="${NANOCLAW_INSTALL_ID:-}"
@@ -26,7 +53,8 @@ _nanoclaw_install_slug() {
     printf '%s' "$override"
     return
   fi
-  local root="${NANOCLAW_PROJECT_ROOT:-${PROJECT_ROOT:-$PWD}}"
+  local root
+  root="$(_nanoclaw_deployment_root "${NANOCLAW_PROJECT_ROOT:-${PROJECT_ROOT:-$PWD}}")" || return
   if command -v shasum >/dev/null 2>&1; then
     printf '%s' "$root" | shasum | cut -c 1-8
   elif command -v sha1sum >/dev/null 2>&1; then

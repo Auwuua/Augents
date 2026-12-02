@@ -7,23 +7,26 @@
 # registry and retags it to the same local tag this script builds — the one
 # thing the host ever looks at. See that script for the settings it reads.
 #
-# Reads one optional build flag from ../.env:
+# Reads one optional build flag from the deployment .env:
 #   INSTALL_CJK_FONTS=true   — add Chinese/Japanese/Korean fonts (~200MB)
-# setup/container.ts reads the same file, so both build paths stay in sync.
+# In a single-directory install, setup/container.ts reads the same file.
 # Callers can also override by exporting INSTALL_CJK_FONTS directly.
 
 set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
-cd "$SCRIPT_DIR"
 
-# Derive the image name from the project root so two NanoClaw installs on the
-# same host don't overwrite each other's `nanoclaw-agent:latest` tag. Matches
-# setup/lib/install-slug.sh + src/install-slug.ts.
+# Resolve relative deployment paths from the caller, before entering the build
+# context. The pull subcommand inherits the same absolute path.
 # shellcheck source=../setup/lib/install-slug.sh
 source "$PROJECT_ROOT/setup/lib/install-slug.sh"
+DEPLOYMENT_ROOT="$(_nanoclaw_deployment_root "$PROJECT_ROOT")"
+if [ -n "${NANOCLAW_DEPLOYMENT_ROOT:-}" ]; then
+    export NANOCLAW_DEPLOYMENT_ROOT="$DEPLOYMENT_ROOT"
+fi
 IMAGE_NAME="$(container_image_base)"
+cd "$SCRIPT_DIR"
 
 # Record which agent-runner lockfile the baked /app/node_modules came from.
 # container/pull.sh recomputes this the same way and refuses an image whose
@@ -77,8 +80,8 @@ CONTAINER_RUNTIME="${CONTAINER_RUNTIME:-docker}"
 OVERLAY="false"
 if [ -z "$PULL" ]; then
     HARDENED="${NANOCLAW_HARDENED_IMAGE:-}"
-    if [ -z "$HARDENED" ] && [ -f "$PROJECT_ROOT/.env" ]; then
-        HARDENED="$(grep '^NANOCLAW_HARDENED_IMAGE=' "$PROJECT_ROOT/.env" | tail -n1 | cut -d= -f2- | tr -d '"' | tr -d "'" | tr -d '[:space:]')"
+    if [ -z "$HARDENED" ] && [ -f "$DEPLOYMENT_ROOT/.env" ]; then
+        HARDENED="$(grep '^NANOCLAW_HARDENED_IMAGE=' "$DEPLOYMENT_ROOT/.env" | tail -n1 | cut -d= -f2- | tr -d '"' | tr -d "'" | tr -d '[:space:]')"
     fi
     if [ "$(printf '%s' "${HARDENED:-false}" | tr '[:upper:]' '[:lower:]')" = "true" ]; then
         IMAGE_LOCK="$(${CONTAINER_RUNTIME} image inspect \
@@ -115,19 +118,19 @@ fi
 # Excludes the overlay path, which also sets PULL=false but is the opposite
 # decision: it keeps the published image and layers on it, so dropping the
 # install off the pinned path there would be exactly wrong.
-if [ "$PULL" = "false" ] && [ "$OVERLAY" = "false" ] && [ -f "$PROJECT_ROOT/.env" ]; then
-    CURRENT="$(grep '^NANOCLAW_HARDENED_IMAGE=' "$PROJECT_ROOT/.env" | tail -n1 | cut -d= -f2- | tr -d '"' | tr -d "'" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')"
+if [ "$PULL" = "false" ] && [ "$OVERLAY" = "false" ] && [ -f "$DEPLOYMENT_ROOT/.env" ]; then
+    CURRENT="$(grep '^NANOCLAW_HARDENED_IMAGE=' "$DEPLOYMENT_ROOT/.env" | tail -n1 | cut -d= -f2- | tr -d '"' | tr -d "'" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')"
     if [ "$CURRENT" = "true" ]; then
-        sed -i.bak 's/^NANOCLAW_HARDENED_IMAGE=.*/NANOCLAW_HARDENED_IMAGE=false/' "$PROJECT_ROOT/.env"
-        rm -f "$PROJECT_ROOT/.env.bak"
+        sed -i.bak 's/^NANOCLAW_HARDENED_IMAGE=.*/NANOCLAW_HARDENED_IMAGE=false/' "$DEPLOYMENT_ROOT/.env"
+        rm -f "$DEPLOYMENT_ROOT/.env.bak"
         echo "This install now builds its own agent image (NANOCLAW_HARDENED_IMAGE=false)."
         echo "Sign in again, or set it back to true, to return to the pulled image."
     fi
 fi
 
 # Caller's env takes precedence; fall back to .env.
-if [ -z "${INSTALL_CJK_FONTS:-}" ] && [ -f "../.env" ]; then
-    INSTALL_CJK_FONTS="$(grep '^INSTALL_CJK_FONTS=' ../.env | tail -n1 | cut -d= -f2- | tr -d '"' | tr -d "'" | tr -d '[:space:]')"
+if [ -z "${INSTALL_CJK_FONTS:-}" ] && [ -f "$DEPLOYMENT_ROOT/.env" ]; then
+    INSTALL_CJK_FONTS="$(grep '^INSTALL_CJK_FONTS=' "$DEPLOYMENT_ROOT/.env" | tail -n1 | cut -d= -f2- | tr -d '"' | tr -d "'" | tr -d '[:space:]')"
 fi
 
 BUILD_ARGS=()

@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { log } from './log.js';
+import { getDeploymentRoot } from './paths.js';
 
 /**
  * Parse the .env file and return values for the requested keys.
@@ -8,11 +9,10 @@ import { log } from './log.js';
  * do with the values. This keeps secrets out of the process environment
  * so they don't leak to child processes.
  *
- * `projectRoot` defaults to the current working directory; pass it when
- * reading a .env that is not the running process's own.
+ * Pass an explicit deployment root to read another deployment's .env.
  */
-export function readEnvFile(keys: string[], projectRoot?: string): Record<string, string> {
-  const envFile = path.join(projectRoot ?? process.cwd(), '.env');
+export function readEnvFile(keys: string[], deploymentRoot = getDeploymentRoot()): Record<string, string> {
+  const envFile = path.join(deploymentRoot, '.env');
   let content: string;
   try {
     content = fs.readFileSync(envFile, 'utf-8');
@@ -51,6 +51,6 @@ export function readEnvFile(keys: string[], projectRoot?: string): Record<string
  *
  * Returns undefined when the file, the key, or the value is absent.
  */
-export function envValue(key: string, projectRoot?: string): string | undefined {
-  return readEnvFile([key], projectRoot)[key];
+export function envValue(key: string, deploymentRoot?: string): string | undefined {
+  return readEnvFile([key], deploymentRoot)[key];
 }

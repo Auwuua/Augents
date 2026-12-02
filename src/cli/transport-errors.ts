@@ -1,11 +1,16 @@
 import { getLaunchdLabel, getSystemdUnit } from '../install-slug.js';
+import { SOURCE_ROOT } from '../paths.js';
 
 export function formatTransportError(e: unknown): string {
   const msg = e instanceof Error ? e.message : String(e);
   if (msg.includes('ENOENT') || msg.includes('ECONNREFUSED')) {
-    // `bin/ncl` cd's to the project root before exec'ing client.ts, so
-    // process.cwd() is the install dir — install-slug helpers pick up
-    // the right per-checkout suffix, and it is where the nohup launcher is.
+    if (process.env.NANOCLAW_DEPLOYMENT_ROOT) {
+      return [
+        `ncl: cannot reach NanoClaw host (${msg}).`,
+        `Start the host from ${SOURCE_ROOT} with the same NANOCLAW_DEPLOYMENT_ROOT.`,
+        ``,
+      ].join('\n');
+    }
     return [
       `ncl: cannot reach NanoClaw host (${msg}).`,
       `Is the host running? Start it with: pnpm run dev`,

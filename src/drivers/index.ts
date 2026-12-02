@@ -43,6 +43,7 @@ import { DATA_DIR, GROUPS_DIR } from '../config.js';
 import { EGRESS_NETWORK, egressNetworkArgs, ensureEgressNetwork, onEgressNetworkOnly } from '../egress-lockdown.js';
 import { readEnvFile } from '../env.js';
 import { log } from '../log.js';
+import { AGENT_RUNNER_SOURCE_DIR, SHARED_SKILLS_DIR, SOURCE_ROOT } from '../paths.js';
 import '../provider-contracts/index.js';
 import { protectedProviderDocumentSourcePaths } from '../provider-contracts/realize.js';
 
@@ -108,25 +109,21 @@ export function configuredDriverKind(env: NodeJS.ProcessEnv = process.env): Driv
 
 /**
  * The mount policy every driver enforces. `surfaceRoots` is an enumerated list,
- * never a bare install-root prefix: in this layout the state roots nest inside
- * the project root, so a prefix check would admit the central DB as a
+ * never a bare checkout prefix: in a single-directory install the state roots
+ * nest inside the checkout, so a prefix check would admit the central DB as a
  * mountable "surface".
  */
 export function mountPolicy(env: NodeJS.ProcessEnv = process.env): MountPolicy {
-  // `config.ts` derives every root from `process.cwd()` (the unit's
-  // WorkingDirectory) and does not export it; `buildMounts` reads it the same
-  // way, so the two cannot disagree.
-  const projectRoot = process.cwd();
   return {
     groupsRoot: GROUPS_DIR,
     dataRoot: DATA_DIR,
     surfaceRoots: [
-      path.join(projectRoot, 'container', 'agent-runner', 'src'),
-      path.join(projectRoot, 'container', 'skills'),
+      AGENT_RUNNER_SOURCE_DIR,
+      SHARED_SKILLS_DIR,
       // Base documents are read by the host composer, not mounted. Declared
       // protected sources stay here so an overlapping operator mount cannot
       // make prompt-defining install content writable.
-      ...protectedProviderDocumentSourcePaths(projectRoot),
+      ...protectedProviderDocumentSourcePaths(SOURCE_ROOT),
     ],
     // Must resolve to the same path an egress overlay's provisioner writes
     // material to, and a provisioner reads this key from `.env`. Reading it

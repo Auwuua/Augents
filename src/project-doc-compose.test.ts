@@ -2,8 +2,18 @@ import fs from 'fs';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const TEST_ROOT = '/tmp/nanoclaw-project-doc-compose-test';
-const REPO_ROOT = process.cwd();
+const TEST_ROOT = vi.hoisted(() => '/tmp/nanoclaw-project-doc-compose-test');
+
+vi.mock('./paths.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./paths.js')>();
+  const sourceRoot = path.join(TEST_ROOT, 'source');
+  return {
+    ...actual,
+    SOURCE_ROOT: sourceRoot,
+    AGENT_RUNNER_SOURCE_DIR: path.join(sourceRoot, 'container', 'agent-runner', 'src'),
+    SHARED_SKILLS_DIR: path.join(sourceRoot, 'container', 'skills'),
+  };
+});
 
 vi.mock('./log.js', () => ({
   log: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn(), fatal: vi.fn() },
@@ -17,6 +27,7 @@ import {
 import { closeDb, createAgentGroup, getDb, initTestDb, runMigrations } from './db/index.js';
 import { PERSONA_PREPEND_FILE } from './group-persona.js';
 import { log } from './log.js';
+import { SOURCE_ROOT } from './paths.js';
 import {
   BASE_INSTRUCTIONS_PATH,
   composeGroupProjectDoc,
@@ -30,6 +41,7 @@ import type { AgentGroup } from './types.js';
 const CLAUDE_SPEC: ProjectDocSpec = {
   fileName: 'CLAUDE.md',
 };
+const REPO_ROOT = process.cwd();
 
 function group(id: string, folder: string): AgentGroup {
   return { id, name: folder, folder, agent_provider: null, created_at: new Date().toISOString() } as AgentGroup;
@@ -60,19 +72,16 @@ beforeEach(async () => {
   vi.clearAllMocks();
   fs.rmSync(TEST_ROOT, { recursive: true, force: true });
   fs.mkdirSync(TEST_ROOT, { recursive: true });
-  const sourceRoot = path.join(TEST_ROOT, 'source');
-  const skillDir = path.join(sourceRoot, 'container', 'skills', 'fixture-gateway');
+  const skillDir = path.join(SOURCE_ROOT, 'container', 'skills', 'fixture-gateway');
   fs.mkdirSync(skillDir, { recursive: true });
   fs.writeFileSync(path.join(skillDir, 'instructions.md'), 'Fixture credential guidance.');
   for (const entry of ['CLAUDE.md', 'agent-runner']) {
-    fs.symlinkSync(path.join(REPO_ROOT, 'container', entry), path.join(sourceRoot, 'container', entry));
+    fs.symlinkSync(path.join(REPO_ROOT, 'container', entry), path.join(SOURCE_ROOT, 'container', entry));
   }
-  process.chdir(sourceRoot);
   await runMigrations(await initTestDb());
 });
 
 afterEach(async () => {
-  process.chdir(REPO_ROOT);
   await closeDb();
   fs.rmSync(TEST_ROOT, { recursive: true, force: true });
 });
@@ -107,7 +116,7 @@ describe('composeGroupProjectDoc delivery', () => {
     // Whole files, not sentinel phrases: a heading proves a section was
     // emitted, only the body proves the file was read, and reading the source
     // here means adding a paragraph to it cannot break this test.
-    const read = (...p: string[]): string => fs.readFileSync(path.join(process.cwd(), ...p), 'utf-8').trim();
+    const read = (...p: string[]): string => fs.readFileSync(path.join(SOURCE_ROOT, ...p), 'utf-8').trim();
     expect(doc).toContain(renderBaseInstructions(read('container', 'CLAUDE.md')));
     expect(doc).toContain(read('container', 'skills', 'fixture-gateway', 'instructions.md'));
     expect(doc).toContain(read('container', 'agent-runner', 'src', 'mcp-tools', 'cli.instructions.md'));
@@ -361,29 +370,18 @@ describe('composeGroupProjectDoc spec', () => {
   });
 
   // Tolerated so a partial checkout still spawns, but never silent: an absent
-  // runtime contract is the same shape as the bug this replaced, and it is
-  // what a wrong-cwd host looks like. Red if the warn is dropped.
+  // runtime contract is the same shape as the bug this replaced.
   it('writes the file named by the spec and warns loudly on a missing base document', async () => {
     const ag = await seed('ag-nobase', 'nobase-group');
-    const root = fs.mkdtempSync(path.join(TEST_ROOT, 'nobase-root-'));
-    fs.mkdirSync(path.join(root, 'container'));
-    fs.symlinkSync(path.join(process.cwd(), 'container', 'agent-runner'), path.join(root, 'container', 'agent-runner'));
-    fs.symlinkSync(path.join(process.cwd(), 'container', 'skills'), path.join(root, 'container', 'skills'));
-    const previousCwd = process.cwd();
-    process.chdir(root);
+    fs.unlinkSync(path.join(SOURCE_ROOT, BASE_INSTRUCTIONS_PATH));
+    const doc = await compose(ag, { fileName: 'AGENTS.md' });
 
-    try {
-      const doc = await compose(ag, { fileName: 'AGENTS.md' });
-
-      expect(doc).not.toContain('# NanoClaw Runtime Contract');
-      expect(doc).toContain('# NanoClaw Module: core');
-      expect(log.warn).toHaveBeenCalledWith(
-        'Project document composed without its base document',
-        expect.objectContaining({ file: 'AGENTS.md' }),
-      );
-    } finally {
-      process.chdir(previousCwd);
-    }
+    expect(doc).not.toContain('# NanoClaw Runtime Contract');
+    expect(doc).toContain('# NanoClaw Module: core');
+    expect(log.warn).toHaveBeenCalledWith(
+      'Project document composed without its base document',
+      expect.objectContaining({ file: 'AGENTS.md' }),
+    );
   });
 });
 
