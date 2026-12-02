@@ -145,6 +145,33 @@ describe('apply engine lifecycle', () => {
     expect(readFileSync(join(root, 'src/missing.ts'), 'utf8')).toBe('// installed before copy\n');
   });
 
+  it('copies from a supplied registry revision without contacting a remote or applying other directives', async () => {
+    writeFileSync(
+      join(skillDir, 'SKILL.md'),
+      `\`\`\`nc:copy from-branch:channels
+src/sample.ts
+\`\`\`
+\`\`\`nc:env-set
+SYNTHETIC=true
+\`\`\`
+\`\`\`nc:run effect:external
+configure-gateway
+\`\`\`
+`,
+    );
+    const { cmds, exec } = recordingExec();
+    const result = await applySkill(skillDir, root, {
+      exec,
+      registryRefs: { channels: 'fixed-revision' },
+      includeDirective: (directive) => directive.kind === 'copy',
+    });
+
+    expect(fullyApplied(result)).toBe(true);
+    expect(cmds).toHaveLength(1);
+    expect(cmds[0]).toContain("git show 'fixed-revision:src/sample.ts'");
+    expect(readFileSync(join(root, '.env'), 'utf8')).toBe('');
+  });
+
   it('refresh mode overwrites an installed payload instead of treating presence as current', async () => {
     await applySkill(skillDir, root, { resolveInput: headless({ token: 'sekret-123' }), exec: () => {} });
     writeFileSync(join(skillDir, 'resources/sample.ts'), 'export const sample = "refreshed";\n');

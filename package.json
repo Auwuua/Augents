@@ -10,6 +10,7 @@
   },
   "scripts": {
     "build": "tsc",
+    "augents:build": "HUSKY=0 pnpm install --frozen-lockfile && tsx scripts/assemble-augents.ts && pnpm run build && bash container/build.sh build",
     "start": "node dist/index.js",
     "dev": "tsx src/index.ts",
     "typecheck": "tsc --noEmit",
@@ -38,8 +39,10 @@
     "test:watch": "vitest"
   },
   "dependencies": {
+    "@chat-adapter/slack": "4.41.1",
     "@clack/core": "^1.2.0",
     "@clack/prompts": "^1.2.0",
+    "@onecli-sh/sdk": "2.2.1",
     "better-sqlite3": "13.0.3",
     "chat": "4.41.1",
     "cron-parser": "5.5.0",

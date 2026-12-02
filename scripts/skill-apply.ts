@@ -351,6 +351,10 @@ export interface ApplyOptions {
   // (not executed). e.g. a headless rebuild or a setup that restarts once at the
   // end passes ['restart']; applyProviderSkill passes ['build','test'].
   skipEffects?: string[];
+  // Limit a composition to the directives its caller owns.
+  includeDirective?: (directive: Directive) => boolean;
+  // Resolve a registry copy from an already available Git revision.
+  registryRefs?: Readonly<Record<string, string>>;
   // Resolve which remote carries a `from-branch` registry branch. Defaults to a
   // generic resolver (env override → first remote that has the branch → origin);
   // setup injects one that reuses setup/lib/channels-remote.sh for exact parity.
@@ -687,6 +691,7 @@ async function applyOne(
     exec: (c: string) => string | void | Promise<string | void>;
     execStream?: (c: string) => Promise<StepOutcome>;
     resolveRemote: (b: string) => string;
+    registryRefs?: Readonly<Record<string, string>>;
     resolveDependencyCommand?: (request: DependencyCommandRequest) => string;
     vars: Map<string, { value: string; secret: boolean }>;
     journal: JournalEntry[];
@@ -702,14 +707,18 @@ async function applyOne(
       if (lines.length === 0) break;
       if (d.attrs['from-branch']) {
         const b = String(d.attrs['from-branch']);
-        const remote = ctx.resolveRemote(b);
-        await exec(gitFetchBranchCommand(remote, b));
+        let revision = ctx.registryRefs && Object.hasOwn(ctx.registryRefs, b) ? ctx.registryRefs[b] : undefined;
+        if (!revision) {
+          const remote = ctx.resolveRemote(b);
+          await exec(gitFetchBranchCommand(remote, b));
+          revision = `refs/remotes/${remote}/${b}`;
+        }
         for (const l of lines) {
           // The shell redirect can't create parent directories, and the dest
           // may not exist on trunk (e.g. container skills that live only on
           // the channels branch). Mirror the local-copy path's mkdir.
           mkdirSync(dirname(join(root, destOf(l))), { recursive: true });
-          await exec(gitShowToFileCommand(`refs/remotes/${remote}/${b}`, srcOf(l), destOf(l)));
+          await exec(gitShowToFileCommand(revision, srcOf(l), destOf(l)));
         }
       } else {
         for (const l of lines) {
@@ -923,6 +932,7 @@ export async function applySkill(skillDir: string, root: string, opts: ApplyOpti
   };
 
   for (const d of directives) {
+    if (opts.includeDirective && !opts.includeDirective(d)) continue;
     // Tracks an in-flight step so the catch can always close a matching
     // step-end (start/end stay balanced even when applyOne throws — a consumer's
     // spinner is never orphaned). Set only after step-start fires.
@@ -1051,6 +1061,7 @@ export async function applySkill(skillDir: string, root: string, opts: ApplyOpti
         exec,
         execStream: opts.execStream ? (cmd) => opts.execStream!(cmd, { redact }) : undefined,
         resolveRemote,
+        registryRefs: opts.registryRefs,
         resolveDependencyCommand: opts.resolveDependencyCommand,
         vars,
         journal: res.journal,
