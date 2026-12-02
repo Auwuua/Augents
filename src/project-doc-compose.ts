@@ -147,7 +147,7 @@ export const DEFAULT_PROJECT_DOC: ProjectDocSpec = {
 // `project-doc-compose.test.ts` ("starts with the composed-at-spawn marker")
 // goes red if it moves.
 const COMPOSED_HEADER =
-  '<!-- Composed at spawn - do not edit. Standing instructions: instructions.prepend.md. Memory: memory/. -->';
+  '<!-- Composed at spawn - do not edit. Standing instructions: instructions.prepend.md. Memory: ncl state. -->';
 
 const BASE_DOC_SECTION = 'NanoClaw Runtime Contract';
 
@@ -321,18 +321,9 @@ function fitToCap(sections: ProjectDocSection[], maxBytes: number, fileName: str
 }
 
 /**
- * LOAD-BEARING, both halves. The group directory is mounted read-write at
- * `/workspace/agent`, so the agent can create entries beside the document the
- * host is about to write. A predictable temp name (the old `.tmp-<pid>`, and
- * the host pid is stable for the life of the process) is therefore a path the
- * agent can pre-plant: a symlink there redirects this write to any file the
- * host user can reach, and a directory there fails the spawn on every retry.
- *
- * The random name means there is nothing to pre-plant; `wx` (O_CREAT|O_EXCL)
- * refuses an existing path, symlink included, so a lucky guess fails closed;
- * and the cleanup cannot throw, because a leftover temp file must never be
- * able to dark a group. Mirrors `migrate-claude-memory-settings.ts`, which
- * runs once at startup and so can use pid+time where this needs randomness.
+ * Write beside the destination and rename atomically. Use exclusive creation
+ * so a file planted by an older runner or external process cannot redirect a
+ * host write.
  */
 function writeAtomic(filePath: string, content: string): void {
   const tmp = `${filePath}.tmp-${randomUUID()}`;

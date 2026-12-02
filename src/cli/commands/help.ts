@@ -99,7 +99,7 @@ export function registerResourceHelpCommands(): void {
 
           lines.push(`${res.plural}: ${res.description}`);
 
-          if (cliScope === 'group' && GROUP_SCOPE_RESOURCES.has(res.plural)) {
+          if (cliScope === 'group' && res.plural !== 'state' && GROUP_SCOPE_RESOURCES.has(res.plural)) {
             lines.push('');
             lines.push('Note: --id and group args are auto-filled to your agent group. You do not need to pass them.');
           }

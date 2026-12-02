@@ -139,10 +139,8 @@ export function resolveClaudeMcpServers(
 }
 
 /**
- * NanoClaw owns persistent memory across providers: the session hook injects
- * the shared memory tree, and the SDK's own auto-memory stays disabled so the
- * two never diverge. The hook itself is file-carried (settings.json); this is
- * the runtime half of the same capability.
+ * NanoClaw provides group memory. The session hook explains how to read it
+ * through the Host, and the SDK's independent auto-memory stays disabled.
  */
 export function resolveClaudeMemoryRuntime(): { CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' } {
   return { CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' };

@@ -26,6 +26,7 @@ import { realCli, validateRuntimeName, type Cli, type SupervisedProcess } from '
 import { JsonDocumentStream } from './json-stream.js';
 import {
   LABELS,
+  GROUP_STATE_LAYOUT_LABEL,
   isGatewayOwned,
   asFailureError,
   labelsForKey,
@@ -241,7 +242,7 @@ export class DockerSessionDriver implements SessionDriver {
         '--filter',
         `label=${LABELS.role}=agent`,
         '--format',
-        `{{.Names}}|{{.State}}|{{.Label "${LABELS.group}"}}|{{.Label "${LABELS.session}"}}`,
+        `{{.Names}}|{{.State}}|{{.Label "${LABELS.group}"}}|{{.Label "${LABELS.session}"}}|{{.Label "${GROUP_STATE_LAYOUT_LABEL}"}}`,
       ]);
     } catch (error) {
       throw normalizeDockerError(error);
@@ -251,7 +252,7 @@ export class DockerSessionDriver implements SessionDriver {
       .split('\n')
       .filter(Boolean)
       .map((line) => {
-        const [name, state, agentGroupId, sessionId] = line.split('|');
+        const [name, state, agentGroupId, sessionId, groupStateLayout] = line.split('|');
         const key: SessionKey = { installSlug, agentGroupId, sessionId };
         const auxiliaries = auxiliaryContainerNames(this.#cli, key);
         this.#remember(key);
@@ -266,6 +267,7 @@ export class DockerSessionDriver implements SessionDriver {
             this.#emit,
           ),
           phase: dockerStatePhase(state),
+          groupStateLayout,
         };
       });
   }

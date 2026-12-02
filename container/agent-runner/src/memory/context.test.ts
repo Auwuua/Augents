@@ -1,52 +1,34 @@
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { describe, expect, it } from 'bun:test';
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 
-import { MEMORY_FILE_BUDGET_CHARS, MEMORY_TRUNCATION_NOTICE, renderMemorySection } from './context.js';
-
-const BASE = '/tmp/nanoclaw-memory-context-test';
-
-function writeMemoryTree(index: string, definition: string): void {
-  fs.mkdirSync(path.join(BASE, 'memory', 'system'), { recursive: true });
-  fs.writeFileSync(path.join(BASE, 'memory', 'index.md'), index);
-  fs.writeFileSync(path.join(BASE, 'memory', 'system', 'definition.md'), definition);
-}
-
-beforeEach(() => {
-  fs.rmSync(BASE, { recursive: true, force: true });
-  fs.mkdirSync(BASE, { recursive: true });
-});
-
-afterEach(() => fs.rmSync(BASE, { recursive: true, force: true }));
+import { renderMemorySection } from './context.js';
 
 describe('renderMemorySection', () => {
-  it('inlines existing untyped memory without blocking it', () => {
-    writeMemoryTree('# Memory Index\n- [Casa](projects/casa.md)\n', 'custom doctrine\n');
-
-    const section = renderMemorySection(BASE);
-
-    expect(section).toContain('## Memory');
-    expect(section).toContain('files on disk are authoritative');
-    expect(section).toContain('Open Knowledge Format (OKF) v0.1 bundle');
-    expect(section).toContain('- [Casa](projects/casa.md)');
-    expect(section).toContain('custom doctrine');
+  it('advertises Host-managed state at cold start without creating legacy files', () => {
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), 'managed-memory-context-'));
+    try {
+      expect(renderMemorySection(base)).toContain('ncl state list --kind memory');
+      expect(renderMemorySection(base)).toContain('/workspace/work/');
+      expect(fs.readdirSync(base)).toEqual([]);
+    } finally {
+      fs.rmSync(base, { recursive: true });
+    }
   });
 
-  it('degrades without throwing when a file is missing', () => {
-    fs.mkdirSync(path.join(BASE, 'memory'), { recursive: true });
-    fs.writeFileSync(path.join(BASE, 'memory', 'index.md'), '# Memory Index\n');
-
-    expect(renderMemorySection(BASE)).toContain('unavailable during this hook invocation');
-  });
-
-  it('truncates each file independently without splitting a surrogate pair', () => {
-    const prefix = 'x'.repeat(MEMORY_FILE_BUDGET_CHARS - 1);
-    writeMemoryTree(`${prefix}\ud83d\ude00tail`, 'y'.repeat(MEMORY_FILE_BUDGET_CHARS + 1));
-
-    const section = renderMemorySection(BASE);
-
-    expect(section.match(/\[truncated:/g)).toHaveLength(2);
-    expect(section).toContain(MEMORY_TRUNCATION_NOTICE);
-    expect(section).not.toContain('\ud83d\n');
+  it('keeps old files discoverable without injecting their bodies into instructions', () => {
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), 'managed-memory-context-'));
+    try {
+      fs.mkdirSync(path.join(base, 'memory'));
+      const index = path.join(base, 'memory', 'index.md');
+      fs.writeFileSync(index, 'legacy reference text');
+      const context = renderMemorySection(base);
+      expect(context).toContain('/workspace/agent/memory/');
+      expect(context).not.toContain('legacy reference text');
+      expect(fs.readFileSync(index, 'utf-8')).toBe('legacy reference text');
+    } finally {
+      fs.rmSync(base, { recursive: true });
+    }
   });
 });

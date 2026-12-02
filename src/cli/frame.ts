@@ -35,11 +35,12 @@ export type ErrorCode =
  * Filled in by the transport adapter on the server side. Handlers read
  * caller identity from here, never from the frame.
  */
-export type CallerContext =
+export type CallerContext = (
   | { caller: 'host' }
   | {
       caller: 'agent';
       sessionId: string;
       agentGroupId: string;
       messagingGroupId: string;
-    };
+    }
+) & { requestId?: string };

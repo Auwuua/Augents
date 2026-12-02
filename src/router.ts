@@ -33,6 +33,7 @@ import { backfillSession, fanInboundMessage } from './modules/cross-session-cont
 import { gatherWakeContext, takeWriteTurn } from './wake-context.js';
 import { startTypingRefresh, stopTypingRefresh } from './modules/typing/index.js';
 import { log } from './log.js';
+import { recordManagedStateSource } from './modules/managed-state/sources.js';
 import { resolveSession, withExistingMailboxSession, writeSessionMessage } from './session-manager.js';
 import { requestWake } from './request-wake.js';
 import { getSession } from './db/sessions.js';
@@ -639,6 +640,9 @@ async function deliverToAgent(
       content: event.message.content,
       trigger: wake,
     });
+    if (event.message.kind === 'chat' || event.message.kind === 'chat-sdk') {
+      await recordManagedStateSource(session, 'message', messageId);
+    }
   } finally {
     turn.release();
   }

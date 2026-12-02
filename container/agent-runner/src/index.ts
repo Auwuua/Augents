@@ -27,7 +27,6 @@ import { trustGatewayCaForChromium } from './browser-trust.js';
 import { loadConfig } from './config.js';
 import { buildSystemPromptAddendum } from './destinations.js';
 import { getTaskSeriesId } from './db/session-routing.js';
-import { ensureMemoryScaffold } from './memory/scaffold.js';
 import { MEMORY_SESSION_HOOK } from './memory/session-hook.js';
 // Module barrel — loads registration modules, including the singular mailbox slot.
 import './modules/index.js';
@@ -60,9 +59,7 @@ async function main(): Promise<void> {
 
   log(`Starting v2 agent-runner (provider: ${providerName})`);
 
-  // Every provider shares one persistent memory tree. Legacy imports are an
-  // operator-run migration and never happen in this normal startup path.
-  ensureMemoryScaffold();
+  fs.mkdirSync('/workspace/work', { recursive: true });
 
   // The agent browser trusts only NSS, not the gateway CA env vars.
   trustGatewayCaForChromium({ log });
@@ -80,7 +77,7 @@ async function main(): Promise<void> {
   );
 
   // Discover additional directories mounted at /workspace/extra/*
-  const additionalDirectories: string[] = [];
+  const additionalDirectories = ['/workspace/work'];
   const extraBase = '/workspace/extra';
   if (fs.existsSync(extraBase)) {
     for (const entry of fs.readdirSync(extraBase)) {

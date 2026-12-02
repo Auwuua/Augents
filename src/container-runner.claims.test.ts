@@ -1,3 +1,4 @@
+import { GROUP_STATE_LAYOUT } from './drivers/types.js';
 /**
  * Session-claim writes through the real lifecycle: adoption claims a session
  * (incarnation bump + CAS), finalization releases the claim. (Originally
@@ -147,7 +148,11 @@ afterEach(async () => {
 
 describe('session claim lifecycle', () => {
   it('adoption shadow-claims the session and finalization releases it', async () => {
-    snapshots.push({ handle: fakeHandle('sess-1', 'container-a'), phase: 'running' } as SupervisedSnapshot);
+    snapshots.push({
+      handle: fakeHandle('sess-1', 'container-a'),
+      phase: 'running',
+      groupStateLayout: GROUP_STATE_LAYOUT,
+    } as SupervisedSnapshot);
     const { adopted } = await adoptRunningSessions();
     expect(adopted).toBe(1);
     expect(ensure.mock.calls[0]?.[0]).toEqual(expect.objectContaining({ disposition: 'adopt' }));
@@ -168,13 +173,21 @@ describe('session claim lifecycle', () => {
   });
 
   it('a re-adopted session bumps the incarnation via CAS', async () => {
-    snapshots.push({ handle: fakeHandle('sess-1', 'container-a'), phase: 'running' } as SupervisedSnapshot);
+    snapshots.push({
+      handle: fakeHandle('sess-1', 'container-a'),
+      phase: 'running',
+      groupStateLayout: GROUP_STATE_LAYOUT,
+    } as SupervisedSnapshot);
     await adoptRunningSessions();
     killContainer('sess-1', 'test-stop');
     await vi.waitFor(async () => expect((await getSessionClaim('sess-1'))?.claimed_by).toBeNull());
 
     snapshots.length = 0;
-    snapshots.push({ handle: fakeHandle('sess-1', 'container-b'), phase: 'running' } as SupervisedSnapshot);
+    snapshots.push({
+      handle: fakeHandle('sess-1', 'container-b'),
+      phase: 'running',
+      groupStateLayout: GROUP_STATE_LAYOUT,
+    } as SupervisedSnapshot);
     await adoptRunningSessions();
     const claim = await getSessionClaim('sess-1');
     expect(claim?.incarnation).toBe(2);
@@ -188,7 +201,7 @@ describe('session claim lifecycle', () => {
       throw new Error('runtime unavailable');
     });
     handle.stop = failedStop;
-    snapshots.push({ handle, phase: 'running' } as SupervisedSnapshot);
+    snapshots.push({ handle, phase: 'running', groupStateLayout: GROUP_STATE_LAYOUT } as SupervisedSnapshot);
     await adoptRunningSessions();
     killContainer('sess-1', 'test-stop');
     await vi.waitFor(() => expect(failedStop).toHaveBeenCalled());
@@ -204,7 +217,7 @@ describe('session claim lifecycle', () => {
     // so only killContainer's post-stop fallback can reach finish().
     const handle = fakeHandle('sess-1', 'container-a', { stopFiresTerminal: false });
     const stop = vi.spyOn(handle, 'stop');
-    snapshots.push({ handle, phase: 'running' } as SupervisedSnapshot);
+    snapshots.push({ handle, phase: 'running', groupStateLayout: GROUP_STATE_LAYOUT } as SupervisedSnapshot);
     await adoptRunningSessions();
     killContainer('sess-1', 'test-stop');
     await vi.waitFor(() => expect(release).toHaveBeenCalledWith({ kind: 'session-ended', reason: 'test-stop' }));
@@ -224,7 +237,7 @@ describe('session claim lifecycle', () => {
     });
     const handle = await withSessionEvents(new DockerSessionDriver({ ...FIXTURE_POLICY, cli })).prepare(spec);
     await handle.start();
-    snapshots.push({ handle, phase: 'running' } as SupervisedSnapshot);
+    snapshots.push({ handle, phase: 'running', groupStateLayout: GROUP_STATE_LAYOUT } as SupervisedSnapshot);
     await adoptRunningSessions();
 
     let goneAtRelease: boolean | undefined;
@@ -242,7 +255,11 @@ describe('session claim lifecycle', () => {
   });
 
   it('awaits detachment on host replacement while leaving the session running', async () => {
-    snapshots.push({ handle: fakeHandle('sess-1', 'container-a'), phase: 'running' } as SupervisedSnapshot);
+    snapshots.push({
+      handle: fakeHandle('sess-1', 'container-a'),
+      phase: 'running',
+      groupStateLayout: GROUP_STATE_LAYOUT,
+    } as SupervisedSnapshot);
     await adoptRunningSessions();
     await abortGatewaySessionObservers();
     expect(release).toHaveBeenCalledWith({ kind: 'host-detached', reason: 'host-shutdown' });

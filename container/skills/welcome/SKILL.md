@@ -88,10 +88,9 @@ on customers, deals, and competitors; legal work on clients and matters.
 Derive the vocabulary from your
 conversations, and let it evolve with your understanding of the user.
 
-Record who the user is and the context you infer as Core Memory lines in
-`memory/index.md` from the first conversation, and refine them as the
-recurring domains become clear. Behavioral role and persona instructions
-belong in `instructions.prepend.md`.
+When the group has a memory write grant, record useful facts and preferences
+with `ncl state put`, using a source from `ncl state sources`. Standing role
+and persona are managed by the operator.
 
 ---
 

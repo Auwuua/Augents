@@ -1,3 +1,4 @@
+import { GROUP_STATE_LAYOUT } from './drivers/types.js';
 /**
  * The host sweep's orphan stop: a supervised session whose session row or
  * agent group was deleted is stopped, one whose rows exist (or whose spawn is
@@ -62,7 +63,7 @@ function fakeHandle(sessionId: string, start: () => Promise<void> = async () => 
 /** Register sess-1 as a supervised runtime through startup adoption. */
 async function adopt() {
   const { handle, stop } = fakeHandle('sess-1');
-  snapshots.push({ handle, phase: 'running' } as SupervisedSnapshot);
+  snapshots.push({ handle, phase: 'running', groupStateLayout: GROUP_STATE_LAYOUT } as SupervisedSnapshot);
   expect((await adoptRunningSessions()).adopted).toBe(1);
   listSessions.mockClear();
   return stop;
@@ -81,6 +82,13 @@ function session(id: string): Session {
     created_at: now(),
   };
 }
+
+it('stops a previous workspace layout before adopting the session', async () => {
+  const { handle, stop } = fakeHandle('sess-1');
+  snapshots.push({ handle, phase: 'running' });
+  expect(await adoptRunningSessions()).toEqual({ adopted: 0, stopped: 1 });
+  expect(stop).toHaveBeenCalledWith('previous-group-state-layout');
+});
 
 beforeEach(async () => {
   snapshots.length = 0;

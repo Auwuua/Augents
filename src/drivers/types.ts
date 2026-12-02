@@ -188,6 +188,7 @@ export interface SessionSnapshot {
   handle: SessionHandle;
   phase: SessionPhase;
   failure?: SessionFailure;
+  groupStateLayout?: string;
 }
 
 /**
@@ -373,6 +374,8 @@ export function isGatewayOwned(sessionId: string | undefined, role: string | und
  * it VERBATIM or refuse — never projected, truncated or case-folded.
  */
 export const GROUP_FOLDER_LABEL = 'nanoclaw-group-folder';
+export const GROUP_STATE_LAYOUT_LABEL = 'nanoclaw-group-state-layout';
+export const GROUP_STATE_LAYOUT = 'host-managed-v1';
 
 /**
  * A label VALUE every driver can realize VERBATIM: <=63 bytes of

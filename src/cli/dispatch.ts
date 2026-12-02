@@ -88,7 +88,7 @@ export async function dispatch(
   const agentCliScope =
     ctx.caller === 'agent' ? ((await getContainerConfig(ctx.agentGroupId))?.cli_scope ?? 'group') : undefined;
   if (ctx.caller === 'agent') {
-    if (agentCliScope === 'group') {
+    if (agentCliScope === 'group' && cmd.resource !== 'state') {
       // Auto-fill agent-group-related args so the agent doesn't need
       // to pass its own group ID explicitly.
       const fill: Record<string, unknown> = {
@@ -195,7 +195,7 @@ export async function dispatch(
   }
 
   try {
-    let data = await cmd.handler(parsed, ctx);
+    let data = await cmd.handler(parsed, cmd.resource === 'state' ? { ...ctx, requestId: req.id } : ctx);
 
     // Post-handler group-scope enforcement. Applies only to the auto-generated
     // `list` / `get` handlers (`cmd.generic`), which return raw DB rows carrying

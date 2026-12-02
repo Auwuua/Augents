@@ -20,11 +20,13 @@ beforeEach(() => {
 afterEach(() => fs.rmSync(BASE, { recursive: true, force: true }));
 
 describe('memory-hook script', () => {
-  it('prints live memory for a new context', async () => {
+  it('prints retrieval guidance for a new context', async () => {
     const proc = await runHook(JSON.stringify({ source: 'startup' }));
 
     expect(proc.exitCode).toBe(0);
-    expect(proc.stdout).toContain('## Memory');
+    expect(proc.stdout).toContain('ncl state list --kind memory');
+    expect(proc.stdout).toContain('/workspace/agent/memory/');
+    expect(proc.stdout).not.toContain('# Memory Index');
   });
 
   it('prints nothing for resume', async () => {

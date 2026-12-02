@@ -91,9 +91,12 @@ async function commandDecide(cmd: CommandDef, input: GuardInput) {
       cmd.resource === 'groups' || cmd.resource === 'destinations'
         ? (['agent_group_id', 'group', 'id'] as const)
         : (['agent_group_id', 'group'] as const);
-    for (const key of scopeKeys) {
-      if (args[key] !== actor.agentGroupId) {
-        return DENY('CLI access is scoped to this agent group.');
+    // State resolves its own live session and records denied target attempts.
+    if (cmd.resource !== 'state') {
+      for (const key of scopeKeys) {
+        if (args[key] !== actor.agentGroupId) {
+          return DENY('CLI access is scoped to this agent group.');
+        }
       }
     }
 

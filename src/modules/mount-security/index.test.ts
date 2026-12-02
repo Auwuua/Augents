@@ -16,7 +16,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // The config path is a module-level const in production; point it at a
 // per-test temp file via a getter so each test is isolated from the cache.
-const mockState = vi.hoisted(() => ({ allowlistPath: '' }));
+const mockState = vi.hoisted(() => ({ allowlistPath: '', dataDir: '', groupsDir: '' }));
 
 vi.mock('../../config.js', async () => {
   const actual = await vi.importActual<Record<string, unknown>>('../../config.js');
@@ -25,10 +25,17 @@ vi.mock('../../config.js', async () => {
     get MOUNT_ALLOWLIST_PATH() {
       return mockState.allowlistPath;
     },
+    get DATA_DIR() {
+      return mockState.dataDir;
+    },
+    get GROUPS_DIR() {
+      return mockState.groupsDir;
+    },
   };
 });
 
 import { loadMountAllowlist, validateMount } from './index.js';
+import { SOURCE_ROOT } from '../../paths.js';
 
 let tmpDir: string;
 let configFile: string;
@@ -39,6 +46,8 @@ beforeEach(() => {
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mnt-sec-'));
   configFile = path.join(tmpDir, 'mount-allowlist.json');
   mockState.allowlistPath = configFile;
+  mockState.dataDir = path.join(tmpDir, 'deployment', 'data');
+  mockState.groupsDir = path.join(tmpDir, 'deployment', 'groups');
 
   projectsDir = path.join(tmpDir, 'projects');
   repoDir = path.join(projectsDir, 'repo');
@@ -127,5 +136,21 @@ describe('loadMountAllowlist', () => {
   it('returns null when the allowlist file is missing', () => {
     // No file written.
     expect(loadMountAllowlist()).toBeNull();
+  });
+
+  it('refuses aliases of private deployment trees, including a parent and a sibling group', () => {
+    const sibling = path.join(mockState.groupsDir, 'other-group');
+    fs.mkdirSync(sibling, { recursive: true });
+    fs.mkdirSync(mockState.dataDir);
+    writeAllowlist({ allowedRoots: [{ path: tmpDir, allowReadWrite: true }], blockedPatterns: [] });
+    expect(validateMount({ hostPath: tmpDir }).allowed).toBe(false);
+    expect(validateMount({ hostPath: sibling, readonly: false }).allowed).toBe(false);
+    expect(validateMount({ hostPath: mockState.dataDir }).allowed).toBe(false);
+    expect(validateMount({ hostPath: repoDir, readonly: false }).effectiveReadonly).toBe(false);
+  });
+
+  it('refuses a writable extra mount exposing the Framework source', () => {
+    writeAllowlist({ allowedRoots: [{ path: SOURCE_ROOT, allowReadWrite: true }], blockedPatterns: [] });
+    expect(validateMount({ hostPath: SOURCE_ROOT, readonly: false }).reason).toContain('read-only');
   });
 });

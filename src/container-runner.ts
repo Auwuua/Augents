@@ -13,6 +13,7 @@ import os from 'os';
 import path from 'path';
 import { promisify } from 'util';
 
+import { AnchoredDir } from './anchored-dir.js';
 import {
   CONTAINER_CPU_LIMIT,
   CONTAINER_IMAGE,
@@ -45,7 +46,13 @@ import { getDb, hasTable } from './db/connection.js';
 import { getSession } from './db/sessions.js';
 import { getSessionDriver, isSessionEventsDriver } from './drivers/index.js';
 import type { SupervisedHandle, SupervisedSnapshot } from './drivers/session-events.js';
-import { GROUP_FOLDER_LABEL, labelValueLegal, specInvalid } from './drivers/types.js';
+import {
+  GROUP_FOLDER_LABEL,
+  GROUP_STATE_LAYOUT,
+  GROUP_STATE_LAYOUT_LABEL,
+  labelValueLegal,
+  specInvalid,
+} from './drivers/types.js';
 import type { ContainerSpec, MountSpec, SessionFailure, SessionSpec } from './drivers/types.js';
 import {
   gatewayRuntimeIdentity,
@@ -334,6 +341,15 @@ async function retryPendingAdoption(sessionId: string): Promise<boolean> {
     throw new Error(
       `session ${session.id} is claimed by another live host process — not adopting or spawning a duplicate`,
     );
+  }
+  if (snapshot.groupStateLayout !== GROUP_STATE_LAYOUT) {
+    try {
+      await stopUnadopted('previous-group-state-layout');
+      await markContainerStopped(session.id);
+    } finally {
+      await releaseClaimQuietly(session.id, claimIncarnation);
+    }
+    return false;
   }
   let gatewaySession: GatewaySessionControl;
   try {
@@ -926,7 +942,7 @@ export async function adoptRunningSessions(): Promise<{ adopted: number; stopped
 
   let adopted = 0;
   let stopped = 0;
-  for (const { handle, phase } of snapshots) {
+  for (const { handle, phase, groupStateLayout } of snapshots) {
     const session = handle.key.sessionId ? await getSession(handle.key.sessionId) : undefined;
     const agentGroup = session ? await getAgentGroup(session.agent_group_id) : undefined;
     // The snapshot's phase is the listing's own truth: a corpse arrives as
@@ -960,6 +976,16 @@ export async function adoptRunningSessions(): Promise<{ adopted: number; stopped
     /* eslint-enable no-catch-all/no-catch-all */
     if (claimIncarnation === null) {
       log.warn('Session adoption skipped — another live host process holds the claim', { sessionId: session.id });
+      continue;
+    }
+    if (groupStateLayout !== GROUP_STATE_LAYOUT) {
+      try {
+        await handle.stop('previous-group-state-layout');
+        await markContainerStopped(session.id);
+      } finally {
+        await releaseClaimQuietly(session.id, claimIncarnation);
+      }
+      stopped += 1;
       continue;
     }
     pendingAdoptions.delete(session.id);
@@ -1228,19 +1254,29 @@ export async function buildMounts(
     scope,
   });
 
-  // Agent group folder at /workspace/agent (RW for working files + shared memory)
+  // The host owns standing instructions, configuration and legacy memory.
   mounts.push({
     hostPath: groupDir,
     containerPath: '/workspace/agent',
-    readonly: false,
+    readonly: true,
     mountClass: 'group-state',
     scope,
   });
 
-  // container.json — nested RO mount on top of RW group dir so the agent can
-  // read its config but cannot modify it. Composed per group, so 'group-state'
-  // read-only rather than 'install-surface': the install-surface rule is an
-  // enumerated release-surface allowlist, and this path is under the group.
+  // Installed plugin data stays writable through its own bind.
+  const pluginData = AnchoredDir.open(groupDir, ['plugin-data']);
+  if (pluginData) {
+    pluginData.close();
+    mounts.push({
+      hostPath: path.join(groupDir, 'plugin-data'),
+      containerPath: '/workspace/agent/plugin-data',
+      readonly: false,
+      mountClass: 'group-state',
+      scope,
+    });
+  }
+
+  // container.json is composed per group.
   const containerJsonPath = path.join(groupDir, 'container.json');
   if (fs.existsSync(containerJsonPath)) {
     mounts.push({
@@ -1253,9 +1289,8 @@ export async function buildMounts(
   }
 
   // Stamped plugin content is immutable at runtime (the Agent Plugins
-  // contract: writes go to plugin-data/, which stays RW via the group mount).
-  // Same nested-RO pattern as container.json; initGroupFilesystem creates the
-  // dir before mounts are built, so the mount is unconditional.
+  // contract: writes go to plugin-data/). initGroupFilesystem creates the
+  // plugins directory before mounts are built.
   //
   // Classed 'install-surface' rather than 'group-state' because what is stamped
   // here is code the agent EXECUTES, and install-surface is the only class
@@ -1270,8 +1305,7 @@ export async function buildMounts(
     scope,
   });
 
-  // The composed project document — one nested RO mount on top of the RW group
-  // dir, holding the full text of every instruction source. `container/CLAUDE.md`
+  // The composed project document holds the full text of every instruction source. `container/CLAUDE.md`
   // is read on the host at compose time, so nothing needs it inside the container.
   const composedProjectDocument = path.join(groupDir, projectDocument?.fileName ?? DEFAULT_PROJECT_DOC.fileName);
   if ((projectDocument || defaultSurfaces) && fs.existsSync(composedProjectDocument)) {
@@ -1496,7 +1530,12 @@ export function composeSessionSpec(input: ComposeSessionSpecInput): SessionSpec 
 
   return {
     key: { installSlug: INSTALL_SLUG, agentGroupId: agentGroup.id, sessionId: session.id },
-    labels: { ...gateway.labels, 'nanoclaw-container-name': containerName, [GROUP_FOLDER_LABEL]: agentGroup.folder },
+    labels: {
+      ...gateway.labels,
+      'nanoclaw-container-name': containerName,
+      [GROUP_FOLDER_LABEL]: agentGroup.folder,
+      [GROUP_STATE_LAYOUT_LABEL]: GROUP_STATE_LAYOUT,
+    },
     // The gateway's auxiliary containers ride beside the agent; capability-
     // gated in the spawn path before composition ever runs.
     containers: [agent, ...(gateway.containers ?? [])],

@@ -4,6 +4,7 @@
  * adoption must stop it and let the next wake spawn it on the locked network.
  * Drives the real Docker driver and lockdown policy against a scripted CLI.
  */
+import { GROUP_STATE_LAYOUT } from './drivers/types.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { FakeCli } from './drivers/fake-cli.js';
@@ -27,7 +28,7 @@ class ScriptedCli extends FakeCli {
     super.run(args, opts);
     const joined = args.join(' ');
     if (args[0] === 'ps' && joined.includes('label=nanoclaw-role=agent')) {
-      return state.alive ? `${CONTAINER}|running|ag-1|sess-1\n` : '';
+      return state.alive ? `${CONTAINER}|running|ag-1|sess-1|${GROUP_STATE_LAYOUT}\n` : '';
     }
     if (args[0] === 'ps' && joined.includes('name=^/')) return state.alive ? CONTAINER : '';
     if (args[0] === 'inspect' && joined.includes('.NetworkSettings.Networks')) {

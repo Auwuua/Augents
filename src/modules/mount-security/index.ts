@@ -9,11 +9,12 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { MOUNT_ALLOWLIST_PATH } from '../../config.js';
+import { DATA_DIR, GROUPS_DIR, MOUNT_ALLOWLIST_PATH } from '../../config.js';
 import { getAgentGroup } from '../../db/agent-groups.js';
 import { sessionMountPolicy } from '../../drivers/index.js';
 import { GROUP_FOLDER_LABEL, requiredMountClass, type MountClass } from '../../drivers/types.js';
 import { log } from '../../log.js';
+import { SOURCE_ROOT } from '../../paths.js';
 
 export interface AdditionalMount {
   hostPath: string;
@@ -288,6 +289,15 @@ function findAllowedRoot(realPath: string, allowedRoots: AllowedRoot[]): Allowed
   return null;
 }
 
+function overlaps(realPath: string, root: string): boolean {
+  const realRoot = getRealPath(root) ?? root;
+  const contains = (parent: string, child: string): boolean => {
+    const relative = path.relative(parent, child);
+    return relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+  };
+  return contains(realRoot, realPath) || contains(realPath, realRoot);
+}
+
 /**
  * Validate the container path to prevent escaping /workspace/extra/
  */
@@ -360,6 +370,10 @@ export function validateMount(mount: AdditionalMount): MountValidationResult {
     };
   }
 
+  if ([DATA_DIR, GROUPS_DIR].some((root) => overlaps(realPath, root))) {
+    return { allowed: false, reason: 'Deployment data and group workspaces use scoped runtime mounts.' };
+  }
+
   // Check against blocked patterns
   const blockedMatch = matchesBlockedPattern(realPath, allowlist.blockedPatterns);
   if (blockedMatch !== null) {
@@ -395,6 +409,10 @@ export function validateMount(mount: AdditionalMount): MountValidationResult {
     } else {
       effectiveReadonly = false;
     }
+  }
+
+  if (!effectiveReadonly && overlaps(realPath, SOURCE_ROOT)) {
+    return { allowed: false, reason: 'The Framework source must remain read-only.' };
   }
 
   return {
