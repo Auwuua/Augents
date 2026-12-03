@@ -118,7 +118,7 @@ export async function findSystemSession(agentGroupId: string, threadId: string):
 }
 
 /** Per-task session thread id for a scheduled task series. */
-export function taskThreadId(seriesId: string): string {
+export function taskThreadId(seriesId: string): `system:tasks:${string}` {
   return `${TASKS_SYSTEM_THREAD_ID}:${seriesId}`;
 }
 

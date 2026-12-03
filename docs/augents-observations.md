@@ -129,6 +129,50 @@ Programmatic consumers can call `createATLScheduler(config, provider, now)`
 from `src/observations/index.ts`. `now` returns epoch milliseconds and `tick()`
 evaluates whatever is due at that instant.
 
+## Verify the isolated Host handoff
+
+Use the integration test to boot the real Host twice against one temporary
+deployment and replay the same ATL timeline. The preload installs an offline
+session driver, an offline gateway and the simulation command in those Host
+processes. The integration cleans up its temporary deployment and drivers on
+exit. The replay is entirely local and uses zero model calls or external messages.
+
+```sh
+run_dir=$(mktemp -d /tmp/augents-obs-host.XXXXXX)
+AUGENTS_OBSERVATIONS_EVIDENCE="$run_dir/evidence.json" \
+  pnpm exec vitest run src/modules/observations-simulation/host.test.ts
+cat "$run_dir/evidence.json"
+```
+
+The fixture writes the selected `agent_groups.id` into its deployment-local
+`observations-simulation.json` under `assistantAugentId`. The simulated Host
+accepts each scheduler decision through its operator-only command `ncl
+observations apply --stdin-json`, as `{"decision": ...}` using the scheduler
+JSON object. The handler verifies the configured group and scheduler target
+before resolving the group's `system:observations` session. A skipped or
+deferred decision returns before session resolution. The mailbox prompt is
+JSON data with purpose, wake reason, evidence source and timestamps, observed
+status and uncertainty. The Host drops raw payloads, category IDs and extra
+fields when forming this summary.
+
+The Host uses the scheduler's opportunity ID as the basis for a deterministic
+task ID in the session's inbound mailbox. Row uniqueness and the regular Host
+reconcile path handle duplicate handoffs and a wake hint lost after the write.
+The offline assistant commits one processing receipt and a system result
+together in its outbound mailbox. The Host delivery loop validates the result
+against the configured group's session and task, then stores `silent` or
+`would_send` under a unique group and task key in the deployment's central DB.
+
+The test preserves the same active system session and mailbox across an ordinary
+restart. It also removes the first delivery acknowledgement after the local
+result commit to exercise retry across those two writes. The replay produces
+one local `silent` result at 00:25 after the calendar gate and one `would_send`
+result at the distinct 00:40 check. The test covers a same-named control group,
+an assistant rename and invalid targets. Guarantees here cover a single Host
+and the offline assistant using the retained SQLite deployment. Deleting the
+session or its mailbox resets its inbound deduplication history. Recovery of
+real inference and delivery requires its own verification.
+
 ## Verify with synthetic data
 
 ```sh
