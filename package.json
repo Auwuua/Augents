@@ -37,7 +37,8 @@
     "lint:fix": "eslint src/ --fix",
     "test": "vitest run",
     "test:watch": "vitest",
-    "observations": "tsx src/observations/cli.ts"
+    "observations": "tsx src/observations/cli.ts",
+    "observations:schedule": "tsx src/observations/schedule-cli.ts"
   },
   "dependencies": {
     "@chat-adapter/slack": "4.41.1",

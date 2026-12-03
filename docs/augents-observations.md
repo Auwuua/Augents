@@ -54,20 +54,92 @@ missing credentials, request failure and invalid response. HTTP failures
 may include the status and an interpreted `Retry-After` time.
 
 Current and latest each default to a 60-second freshness period, separate
-from any future scheduling interval. Concurrent queries for the same
+from the scheduling interval. Concurrent queries for the same
 sample share the request. Deployment-level getters reuse the provider for
 the life of the process. Separate one-shot CLI invocations start fresh
 processes. Cache stays in memory. Request failure bodies and credentials
 are excluded from diagnostics.
 
+## Run the ATL scheduler
+
+The scheduler yields one JSON decision per evaluation with `skip`, `defer`, or
+`wake`, a `nextQueryAt` time, and individual check reasons. A wake contains a
+target Augent ID, an opportunity ID, evidence with source and timestamps, and
+uncertainty flags. It is a record on stdout for the simulated delivery path.
+
+```sh
+pnpm --silent run observations:schedule replay --fixture docs/fixtures/atl-schedule.json
+pnpm --silent run observations:schedule once --config "$SCHEDULE_CONFIG" --deployment-root "$DEPLOYMENT_ROOT"
+pnpm --silent run observations:schedule watch --config "$SCHEDULE_CONFIG" --deployment-root "$DEPLOYMENT_ROOT"
+```
+
+`replay` reads a fixed clock and synthetic ATL HTTP responses from its fixture.
+It runs without credentials, network, Host, or a model. `once` evaluates once
+with the selected deployment's read-only ATL provider. `watch` waits for each
+`nextQueryAt` and retains scheduling and deduplication state in the running
+process. Starting a new process begins a new schedule. The deployment provider
+refreshes observations at each due check in `once` and `watch`.
+
+Pass the timetable as JSON. `timezone` and `sleepTypeIds` are required. Map
+category IDs using `sleepTypeIds` and `workTypeIds`. The IDs, target, and
+calendar below are illustrative.
+
+```json
+{
+  "timezone": "America/Los_Angeles",
+  "sleepTypeIds": ["sleep"],
+  "workTypeIds": ["work"],
+  "assistantAugentId": "assistant",
+  "regularMinutes": 30,
+  "workGraceMinutes": 30,
+  "recheckMinutes": 15,
+  "maxObservationAgeMinutes": 1,
+  "busy": [{"start": "2026-12-03T00:10:00-08:00", "end": "2026-12-03T00:40:00-08:00"}],
+  "bedtimeRecheckAt": "2026-12-03T00:58:00-08:00",
+  "morningOverride": {"date": "2026-12-03", "time": "08:05"}
+}
+```
+
+- The regular check skips a running or paused timer. Fresh idle can read recent
+  history. When the latest work interval is within its grace period, the next
+  regular check moves to the end of that period. Unavailable or expired evidence
+  yields a quiet retry. ATL `Retry-After` can defer reads across all checks. An
+  authorization failure pauses reads and yields `nextQueryAt: null`.
+- Bedtime starts at local 00:15. Fresh current state with no sleep timer can
+  simulate a wake even during a running work timer. A paused sleep timer defers
+  the check. A confirmed running sleep timer ends bedtime checks for that night.
+  A configured future `bedtimeRecheckAt` replaces the next bedtime retry after a
+  simulated bedtime wake in the same night. Otherwise bedtime retries use
+  `recheckMinutes`.
+- Morning starts at local 07:30 or at the override for that specific local date.
+  A running sleep timer postpones the check. A morning wake requires fresh idle
+  and the most recent saved interval to be sleep for the current night. The
+  prototype accepts sleep starting from local noon the previous day until the
+  earlier of the current day's default or overridden morning check, and ending
+  on the current local date. A successful simulated wake closes that morning's
+  opportunity. The default morning window ends at local noon. An explicit
+  override at or after noon gets one retry interval before expiry, within the
+  selected local date.
+- A synthetic busy interval defers a due check to the end of the busy block.
+  An evaluation after a block requires an ATL observation taken at or after its
+  end. Checks due together share one current read and, if needed, one history
+  read. `nextQueryAt` is the earliest eligible check across the three schedules.
+
+Programmatic consumers can call `createATLScheduler(config, provider, now)`
+from `src/observations/index.ts`. `now` returns epoch milliseconds and `tick()`
+evaluates whatever is due at that instant.
+
 ## Verify with synthetic data
 
 ```sh
 pnpm exec vitest run src/observations src/env.test.ts
+pnpm --silent run observations:schedule replay --fixture docs/fixtures/atl-schedule.json
 pnpm exec tsc --noEmit
 ```
 
 The tests exercise the actual CLI in child processes with synthetic
 HTTP and a temporary deployment. Provider fixtures use a fixed clock
 and include a history interval that started before local midnight and
-finished after it.
+finished after it. The scheduler replay covers two local nights, with fourteen
+evaluations and four simulated wakes. One morning uses an 08:05 override and
+the next returns to 07:30.
