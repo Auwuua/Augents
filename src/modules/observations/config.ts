@@ -19,6 +19,7 @@ export interface ObservationsConfig extends LiveScheduleSettings {
   quota?: { minimumRemainingPercent: number; proxyHost?: string };
   leanCodex?: boolean;
   reminderPolicy?: string;
+  preferencesFile?: string;
   slack?: { webhook: URL; labelsFile?: string };
 }
 let loaded: ObservationsConfig | null | undefined;
@@ -30,7 +31,7 @@ export function observationsConfig(): ObservationsConfig | null {
   if (!name) return (loaded = null);
   const root = getDeploymentRoot();
   const raw = JSON.parse(fs.readFileSync(path.resolve(root, name), 'utf8'));
-  const { target, timezone, sleepTypeIds, graceMinutes, quota, leanCodex, reminderPolicy } = raw;
+  const { target, timezone, sleepTypeIds, graceMinutes, quota, leanCodex, reminderPolicy, preferencesFile } = raw;
   if (
     !target ||
     [
@@ -50,6 +51,7 @@ export function observationsConfig(): ObservationsConfig | null {
     sleepTypeIds.some((id) => typeof id !== 'string' || !id.trim()) ||
     (graceMinutes !== undefined && (!Number.isFinite(graceMinutes) || graceMinutes < 0)) ||
     (leanCodex !== undefined && typeof leanCodex !== 'boolean') ||
+    (preferencesFile !== undefined && (typeof preferencesFile !== 'string' || !preferencesFile.trim())) ||
     (reminderPolicy !== undefined &&
       (typeof reminderPolicy !== 'string' || !reminderPolicy.trim() || reminderPolicy.length > 2000))
   ) {
@@ -76,6 +78,7 @@ export function observationsConfig(): ObservationsConfig | null {
     quota,
     leanCodex,
     reminderPolicy,
+    preferencesFile: preferencesFile && path.resolve(root, preferencesFile),
     ...(webhook && { slack: { webhook: slackWebhook(webhook), ...(labelsFile && { labelsFile }) } }),
   };
   return loaded;

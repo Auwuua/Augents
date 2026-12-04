@@ -109,11 +109,14 @@ it('uses the original DM and restores a protected private message only after a f
     resetsAt: used ? reset : Date.now() + 3600_000,
   }));
   const deliver = vi.fn(async () => 'offline-dm-receipt');
+  const preferencesFile = path.join(tests.root, 'observation-settings.json');
+  fs.writeFileSync(preferencesFile, '{"prompts":{"day":"Synthetic daytime wording"}}');
   const runtime = startObservationHost(
     {
       target,
       timezone: 'America/Los_Angeles',
       sleepTypeIds: ['sleep'],
+      preferencesFile,
       quota: { minimumRemainingPercent: 2 },
     },
     { deliver },
@@ -125,7 +128,9 @@ it('uses the original DM and restores a protected private message only after a f
     expect(message).toMatchObject({ kind: 'webhook', platformId: 'slack:DTEST', channelType: 'slack' });
     expect(tests.write.mock.calls[0]?.slice(0, 2)).toEqual([target.augentId, target.sessionId]);
     expect(tests.wake).toHaveBeenCalledWith(session, 'inbound-message');
-    const id = JSON.parse(message.content).payload.opportunityId;
+    const contact = JSON.parse(message.content);
+    expect(contact.reminderPrompt).toBe('Synthetic daytime wording');
+    const id = contact.payload.opportunityId;
     const reply = { kind: 'chat', platformId: 'slack:DTEST', channelType: 'slack', threadId: null };
     const text = { observationDecision: 'send', text: 'Synthetic greeting' };
     expect(await runtime.authorize(id, { ...reply, platformId: 'slack:DOTHER' }, text, session)).toBe(false);

@@ -1,13 +1,37 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { expect, it, vi } from 'vitest';
 import type { ATLCurrentState, ATLLatestActivity } from './atl.js';
 import { checkObservations, liveWindow, type LiveScheduleState } from './live-schedule.js';
 import type { ObservationEvent } from './event.js';
 import { createStatusFormatter } from './status.js';
 import { codexQuotaDecision } from './quota.js';
+import { readObservationPreferences } from './preferences.js';
 
 const settings = { timezone: 'America/Los_Angeles', sleepTypeIds: ['sleep'] };
 
-function timeline(initial: string) {
+it('reloads valid settings and keeps the last valid edit through a partial save', () => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'observations-settings-'));
+  const file = path.join(folder, 'observation-settings.json');
+  const invalid = vi.fn();
+  try {
+    fs.writeFileSync(file, '{"morningStart":"08:00","graceMinutes":20,"prompts":{"morning":"First"}}');
+    const read = readObservationPreferences(file, { morningStart: '07:30', graceMinutes: 30 }, invalid);
+    const first = read();
+    expect(first).toMatchObject({ morningStart: '08:00', graceMinutes: 20, prompts: { morning: 'First' } });
+    fs.writeFileSync(file, '{"morningStart":');
+    expect(read()).toBe(first);
+    expect(read()).toBe(first);
+    expect(invalid).toHaveBeenCalledTimes(1);
+    fs.writeFileSync(file, '{"morningStart":"08:15","graceMinutes":10,"prompts":{"day":"Updated"}}');
+    expect(read()).toMatchObject({ morningStart: '08:15', graceMinutes: 10, prompts: { day: 'Updated' } });
+  } finally {
+    fs.rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+function timeline(initial: string, overrides = {}) {
   let now = Date.parse(initial);
   let timer: 'running' | 'paused' | undefined;
   let category = 'other';
@@ -55,7 +79,8 @@ function timeline(initial: string) {
   });
   return {
     now: () => now,
-    check: (state: LiveScheduleState) => checkObservations(settings, state, readers, admit, () => now),
+    check: (state: LiveScheduleState) =>
+      checkObservations({ ...settings, ...overrides }, state, readers, admit, () => now),
     readers,
     admitted,
     admit,
@@ -89,6 +114,49 @@ it('rechecks one minute after any-category grace and allows independent day slot
   expect(t.admitted).toHaveLength(2);
   expect(t.admitted[0].endedAt).toBe(t.admitted[1].endedAt);
   expect(t.admitted[0].opportunityId).not.toBe(t.admitted[1].opportunityId);
+});
+
+it('uses configured first checks, per-phase intervals, and the daytime grace recheck delay', async () => {
+  const t = timeline('2026-12-04T00:15:00-08:00', {
+    morningStart: '08:00',
+    bedtimeStart: '00:25',
+    dayIntervalMinutes: 25,
+    morningIntervalMinutes: 12,
+    bedtimeIntervalMinutes: 10,
+    graceMinutes: 20,
+    graceRecheckDelayMinutes: 3,
+  });
+  const state: LiveScheduleState = {};
+  expect(await t.check(state)).toBeUndefined();
+  expect(state.nextAt).toBe(Date.parse('2026-12-04T00:25:00-08:00'));
+  t.at('2026-12-04T00:25:00-08:00');
+  expect(await t.check(state)).toMatchObject({ phase: 'bedtime', nextAt: '2026-12-04T08:35:00.000Z' });
+  t.at('2026-12-04T00:35:00-08:00');
+  t.timer('running', 'sleep');
+  expect(await t.check(state)).toMatchObject({ outcome: 'sleep_confirmed_quiet' });
+  t.at('2026-12-04T07:30:00-08:00');
+  expect(await t.check(state)).toBeUndefined();
+  expect(state.nextAt).toBe(Date.parse('2026-12-04T08:00:00-08:00'));
+  expect(t.readers.current).toHaveBeenCalledTimes(2);
+  t.at('2026-12-04T08:00:00-08:00');
+  expect(await t.check(state)).toMatchObject({ outcome: 'sleep_running', nextAt: '2026-12-04T16:12:00.000Z' });
+  t.at('2026-12-04T08:12:00-08:00');
+  t.timer(undefined);
+  t.interval('2026-12-04T00:15:00-08:00', '2026-12-04T08:11:00-08:00');
+  expect(await t.check(state)).toMatchObject({
+    phase: 'morning',
+    outcome: 'wake_enqueued',
+    nextAt: '2026-12-04T16:37:00.000Z',
+  });
+  t.at('2026-12-04T08:37:00-08:00');
+  t.interval('2026-12-04T08:15:00-08:00', '2026-12-04T08:30:00-08:00');
+  expect(await t.check(state)).toMatchObject({
+    phase: 'day',
+    outcome: 'activity_grace_period',
+    nextAt: '2026-12-04T16:53:00.000Z',
+  });
+  t.at('2026-12-04T08:53:00-08:00');
+  expect(await t.check(state)).toMatchObject({ phase: 'day', outcome: 'wake_enqueued' });
 });
 
 it('ends day checks at midnight, holds when sleeping, and resumes one morning opportunity', async () => {

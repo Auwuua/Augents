@@ -1,6 +1,7 @@
 import { formatLocalStamp, parseZonedToUtc } from '../timezone.js';
 import type { ATLCurrentState, ATLLatestActivity } from './atl.js';
 import type { ObservationEvent, ObservationPhase } from './event.js';
+import { defaultObservationTiming, type ObservationTiming } from './preferences.js';
 
 export const MINUTE = 60_000;
 const iso = (time: number) => new Date(time).toISOString();
@@ -11,11 +12,11 @@ export interface LiveScheduleState {
   sleepNight?: string;
   sleepObservedAt?: string;
   morningComplete?: string;
+  graceActivityEndedAt?: number;
 }
-export interface LiveScheduleSettings {
+export interface LiveScheduleSettings extends Partial<ObservationTiming> {
   timezone: string;
   sleepTypeIds: readonly string[];
-  graceMinutes?: number;
 }
 export interface ObservationCheck {
   at: string;
@@ -52,15 +53,23 @@ function local(date: string, stamp: string, zone: string) {
   return parseZonedToUtc(date + 'T' + stamp + ':00', zone).getTime();
 }
 
-export function liveWindow(now: number, zone: string, state: LiveScheduleState) {
+export function liveWindow(
+  now: number,
+  zone: string,
+  state: LiveScheduleState,
+  {
+    morningStart = defaultObservationTiming.morningStart,
+    bedtimeStart = defaultObservationTiming.bedtimeStart,
+  }: Partial<Pick<ObservationTiming, 'morningStart' | 'bedtimeStart'>> = {},
+) {
   const day = dayAt(now, zone);
   const tomorrow = relativeDay(day, 1);
-  const morning = local(day, '07:30', zone);
-  const bedtime = local(day, '00:15', zone);
+  const morning = local(day, morningStart, zone);
+  const bedtime = local(day, bedtimeStart, zone);
   const midnight = local(day, '00:00', zone);
-  const tomorrowMorning = local(tomorrow, '07:30', zone);
+  const tomorrowMorning = local(tomorrow, morningStart, zone);
   const tomorrowMidnight = local(tomorrow, '00:00', zone);
-  const nextDay = state.sleepNight === tomorrow ? tomorrowMorning : local(tomorrow, '00:15', zone);
+  const nextDay = state.sleepNight === tomorrow ? tomorrowMorning : local(tomorrow, bedtimeStart, zone);
   const rest = {
     day,
     tomorrow,
@@ -99,8 +108,10 @@ export async function checkObservations(
 ): Promise<ObservationCheck | undefined> {
   const zone = settings.timezone;
   const now = clock();
-  const window = liveWindow(now, zone, state);
+  const timing = { ...defaultObservationTiming, ...settings };
+  const window = liveWindow(now, zone, state, timing);
   if (window.phase === 'quiet') {
+    state.graceActivityEndedAt = undefined;
     state.phase = 'quiet';
     state.nextAt = window.boundary;
     return;
@@ -109,6 +120,7 @@ export async function checkObservations(
   const due = state.phase === phase ? (state.nextAt ?? now) : now;
   if (now < due) return;
   state.phase = phase;
+  state.graceActivityEndedAt = undefined;
   const current = await readers.current();
   const sleep = current.timers.filter((timer) => settings.sleepTypeIds.includes(timer.category.id));
   const needsLatest =
@@ -116,7 +128,12 @@ export async function checkObservations(
     ((phase === 'day' && current.status === 'idle') || (phase === 'morning' && !sleep.length));
   const latest = needsLatest ? await (phase === 'morning' ? readers.latestSleep() : readers.latest()) : undefined;
   const after = clock();
-  const interval = (phase === 'day' ? 30 : 15) * MINUTE;
+  const interval =
+    (phase === 'day'
+      ? timing.dayIntervalMinutes
+      : phase === 'morning'
+        ? timing.morningIntervalMinutes
+        : timing.bedtimeIntervalMinutes) * MINUTE;
   let next = after + interval;
   let outcome = 'atl_current_unknown';
   let reason: ObservationEvent['reason'] | undefined;
@@ -166,10 +183,11 @@ export async function checkObservations(
         )
           reason = 'morning_sleep_interval_ended';
       } else {
-        const graceEnd = ended + (settings.graceMinutes ?? 30) * MINUTE;
-        if (after <= graceEnd) {
+        const graceEnd = ended + timing.graceMinutes * MINUTE;
+        if (after < graceEnd || (after === graceEnd && timing.graceRecheckDelayMinutes > 0)) {
           outcome = 'activity_grace_period';
-          next = graceEnd + MINUTE;
+          next = graceEnd + timing.graceRecheckDelayMinutes * MINUTE;
+          state.graceActivityEndedAt = ended;
         } else reason = 'activity_grace_elapsed';
       }
     }
@@ -177,7 +195,7 @@ export async function checkObservations(
 
   const retryAt = Math.max(0, ...failures.map((failure) => Date.parse(failure.retryAfter ?? '') || 0));
   next = Math.max(next, retryAt);
-  if (reason && liveWindow(after, zone, state).phase === phase) {
+  if (reason && liveWindow(after, zone, state, timing).phase === phase) {
     const observedAt = current.observedAt!;
     const expiresAt = Math.min(Date.parse(observedAt) + 3 * MINUTE, window.boundary);
     if (expiresAt - after < 80_000) outcome = 'wake_rejected_stale';
@@ -209,7 +227,7 @@ export async function checkObservations(
         if (phase === 'morning' && (result === 'wake_enqueued' || result === 'duplicate_opportunity')) {
           state.morningComplete = window.day;
           state.phase = 'day';
-          next = after + 30 * MINUTE;
+          next = after + timing.dayIntervalMinutes * MINUTE;
         }
       }
     }

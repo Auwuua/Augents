@@ -66,6 +66,10 @@ export function usableObservation(row: MailboxEvent, now = Date.now()): boolean 
     return (
       content.source === 'augents-observations' &&
       content.event === 'contact' &&
+      (content.reminderPrompt === undefined ||
+        (typeof content.reminderPrompt === 'string' &&
+          !!content.reminderPrompt.trim() &&
+          content.reminderPrompt.length <= 2000)) &&
       validObservation(event) &&
       row.id === observationId(event.opportunityId) &&
       Date.parse(event.observedAt) <= now &&
@@ -80,45 +84,43 @@ export function observationText(result: string): string | undefined {
   const text = result.trim();
   return text && text.length <= 300 && !/(?:[<>]|https?:\/\/)/i.test(text) ? text : undefined;
 }
-export type ObservationDecision =
-  { action: 'send'; text: string } | { action: 'skip'; text: string; instructionId: number; skipUntil?: string };
+export type ObservationDecision = { action: 'send'; text: string } | { action: 'skip' };
 
-export function parseObservationDecision(result: string): ObservationDecision | undefined {
+export function parseObservationDecision(result: string, morning: boolean): ObservationDecision | undefined {
   try {
     const fenced = result.trim().match(/^```(?:json)?\s*([\s\S]+?)\s*```$/i);
     const value = JSON.parse(fenced?.[1] ?? result);
+    if (value?.action === 'skip' && !morning) return { action: 'skip' };
     const text = typeof value?.text === 'string' ? observationText(value.text) : undefined;
-    if (!text) return;
-    if (value.action === 'send') return { action: 'send', text };
-    const instructionId = Number(value.instructionId);
-    if (value.action !== 'skip' || !Number.isSafeInteger(instructionId) || instructionId < 1) return;
-    const skipUntil = value.skipUntil;
-    if (
-      skipUntil !== undefined &&
-      (typeof skipUntil !== 'string' ||
-        !/(?:Z|[+-]\d{2}:\d{2})$/.test(skipUntil) ||
-        !Number.isFinite(Date.parse(skipUntil)))
-    )
-      return;
-    return { action: 'skip', text, instructionId, ...(skipUntil && { skipUntil }) };
+    if (text && (value.action === 'send' || (morning && value.action === 'skip'))) return { action: 'send', text };
   } catch {
     return;
   }
 }
 
 const DEFAULT_POLICY =
-  'Observations has found an eligible reminder. By default, briefly check on the user and encourage focus. ' +
-  'Skip only when their earlier message explicitly asked to skip this occasion or the current time.';
+  'Observations has found an eligible reminder. Use the original DM context to decide whether to send or skip.';
 
-export function observationInstructions(policy?: string) {
+export function morningObservation(id: string) {
+  return opportunityFromId(id)?.startsWith('morning-') === true;
+}
+
+export function observationInstructions(row: MailboxEvent, policy?: string) {
+  const morning = morningObservation(row.id);
+  const custom = JSON.parse(row.content).reminderPrompt as string | undefined;
+  const instruction =
+    custom ??
+    (morning
+      ? 'Observations has confirmed a saved sleep interval ended. Send one brief morning greeting asking how the user is doing.'
+      : policy?.trim() || DEFAULT_POLICY);
   return (
-    (policy?.trim() || DEFAULT_POLICY) +
+    instruction +
     '\n' +
     'Apply this only to the current trusted Host webhook with source "augents-observations" and event "contact". ' +
-    'Return only JSON, using no tools or recipient markup. To send, return {"action":"send","text":"brief message"}.' +
-    'To skip, return {"action":"skip","instructionId":123,"text":"message if the request already expired"}.' +
-    'instructionId must be the numeric id of the earlier user <message> explicitly asking to skip. ' +
-    'A one-time instruction can be used once. Include skipUntil as an ISO timestamp with a timezone only if the user explicitly set an end time that applies to this observation. ' +
+    'Return only JSON, using no tools or recipient markup. To send, return {"action":"send","text":"brief message"}. ' +
+    (morning
+      ? 'For this morning greeting, always choose send. '
+      : 'If you decide to skip based on the conversation, return {"action":"skip"}. ') +
     'Never infer distraction, treat a timer end as the exact wake-up time, or expose the raw record. ' +
     'Only act on a contact event in the current input. Earlier events are context. When asked later, distinguish the observation time and saved activity end from newer evidence.'
   );

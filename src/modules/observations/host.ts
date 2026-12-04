@@ -21,7 +21,8 @@ import {
   type ObservationEvent,
 } from '../../observations/event.js';
 import { createDeploymentATLProvider } from '../../observations/index.js';
-import { checkObservations, MINUTE } from '../../observations/live-schedule.js';
+import { checkObservations, liveWindow, MINUTE } from '../../observations/live-schedule.js';
+import { readObservationPreferences, type ObservationPreferences } from '../../observations/preferences.js';
 import { codexQuotaDecision, quotaNotice } from '../../observations/quota.js';
 import { createStatusFormatter, type StatusLabels } from '../../observations/status.js';
 import { requestWake } from '../../request-wake.js';
@@ -108,6 +109,12 @@ export function startObservationHost(
   fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
   const store = openObservationStore(path.join(DATA_DIR, 'observations.sqlite'));
   const state = store.readSchedule();
+  const readPreferences = readObservationPreferences(
+    config.preferencesFile,
+    { graceMinutes: config.graceMinutes ?? 30 },
+    () => log.warn('Invalid Observations preferences'),
+  );
+  let preferences: ObservationPreferences | undefined;
   const provider = createDeploymentATLProvider(undefined, { timezone: config.timezone, freshnessMs: 0 });
   const sleepProvider = createDeploymentATLProvider(undefined, {
     timezone: config.timezone,
@@ -126,7 +133,7 @@ export function startObservationHost(
     return codexQuotaDecision(window, Date.now(), config.quota.minimumRemainingPercent);
   };
   const replaying = new WeakSet<InboundEvent>();
-  let checkAt = state.nextAt ?? 0;
+  let checkAt = 0;
   let slackAfter = 0;
   const running = new Set<Promise<void>>();
   let closing = false;
@@ -160,9 +167,31 @@ export function startObservationHost(
     interval(
       'schedule',
       async () => {
-        if (Date.now() < checkAt) return;
+        const now = Date.now();
+        const edited = readPreferences();
+        if (edited.morningStart !== preferences?.morningStart || edited.bedtimeStart !== preferences?.bedtimeStart) {
+          const window = liveWindow(now, config.timezone, state, edited);
+          if (window.phase === 'day' && state.phase === 'day' && (state.nextAt ?? 0) >= window.boundary) {
+            state.nextAt = window.nextDay;
+          }
+          checkAt = 0;
+        }
+        if (
+          (edited.graceMinutes !== preferences?.graceMinutes ||
+            edited.graceRecheckDelayMinutes !== preferences?.graceRecheckDelayMinutes) &&
+          state.graceActivityEndedAt !== undefined
+        ) {
+          const window = liveWindow(now, config.timezone, state, edited);
+          if (window.phase === 'day') {
+            const due = state.graceActivityEndedAt + (edited.graceMinutes + edited.graceRecheckDelayMinutes) * MINUTE;
+            state.nextAt = due < window.boundary ? due : window.nextDay;
+            checkAt = 0;
+          }
+        }
+        preferences = edited;
+        if (now < checkAt) return;
         const result = await checkObservations(
-          config,
+          { ...config, ...preferences },
           state,
           {
             current: provider.getATLCurrentState,
@@ -170,6 +199,7 @@ export function startObservationHost(
             latestSleep: sleepProvider.getATLLatestActivity,
           },
           async (event) => {
+            const reminderPrompt = edited.prompts?.[event.phase];
             const quota = await readQuota();
             if (quota.status !== 'available') {
               return {
@@ -191,7 +221,12 @@ export function startObservationHost(
                 timestamp: event.observedAt,
                 platformId: address.group.platform_id,
                 channelType: 'slack',
-                content: JSON.stringify({ source: 'augents-observations', event: 'contact', payload: event }),
+                content: JSON.stringify({
+                  source: 'augents-observations',
+                  event: 'contact',
+                  payload: event,
+                  reminderPrompt,
+                }),
               });
             }
             store.admit(event.opportunityId);

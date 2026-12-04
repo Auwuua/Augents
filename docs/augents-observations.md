@@ -221,12 +221,20 @@ The Host stores the schedule checkpoint and admission, delivery, and skip
 receipts in private `data/observations.sqlite`. It enqueues an observation
 with its source, status, reason, observation time, optional end time and a
 short expiry. A waking observation runs as its own turn on the original
-Codex continuation. You can set the deployment's `reminderPolicy` string
-to choose the wording and language of the default policy. The model defaults to composing a reminder and can
-choose to skip based on an explicit earlier message in that DM. The runner
-checks the reference against the original mailbox and records consumption of
-one-time requests. The Host validates the route and freshness at delivery
-and records the outcome.
+Codex continuation. Point `preferencesFile` to an editable JSON file in the
+deployment root, using the [preferences example](fixtures/observation-settings.example.json).
+Set `morningStart` and `bedtimeStart` in local 24-hour time. Set
+`dayIntervalMinutes`, `morningIntervalMinutes` and `bedtimeIntervalMinutes`
+for regular checks in each phase. A check within `graceMinutes` is rescheduled
+to the activity's grace end plus `graceRecheckDelayMinutes`.
+`prompts` accepts separate instructions for `morning`, `day` and optionally
+`bedtime`. The Host reloads the file while running and retains the last valid
+settings if an edit is incomplete. Regular intervals apply when the next check
+is scheduled. Morning greetings always request a message. In the other
+phases, the Augent uses the original DM context to decide whether to send or
+skip. The older `reminderPolicy` remains a shared fallback for day and bedtime.
+The Host records an Augent skip as such and records a send after Slack confirms
+delivery. It validates the route and freshness at delivery.
 
 `quota` enables the read-only five-hour window from the existing OneCLI
 Codex grant. Configure exactly one applicable ChatGPT login. `proxyHost`

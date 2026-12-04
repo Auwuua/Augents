@@ -8,7 +8,6 @@ import {
 } from './db/messages-in.js';
 import { getUndeliveredMessages, writeMessageOut, type MessageOutRow } from './db/messages-out.js';
 import { clearStaleProcessingAcks } from './db/container-state.js';
-import { claimObservationSkip } from './db/observation-response.js';
 import { resolveDestinationThread } from './db/session-routing.js';
 import { touchHeartbeat } from './heartbeat.js';
 import { getAgentMailbox } from './mailbox/index.js';
@@ -34,7 +33,7 @@ import {
 import { stripHarnessTagArtifacts } from './harness-tag-strip.js';
 import { isUploadTraceCommand, uploadTrace } from './upload-trace.js';
 import {
-  isObservation, observationBatch, opportunityFromId, parseObservationDecision,
+  isObservation, morningObservation, observationBatch, opportunityFromId, parseObservationDecision,
   observationInstructions, usableObservation,
 } from './assistant-observation.js';
 import type { AgentProvider, AgentQuery, ProviderEvent, ProviderExchange } from './providers/types.js';
@@ -255,7 +254,7 @@ export async function runPollLoop(config: PollLoopConfig): Promise<void> {
       continuation,
       cwd: config.cwd,
       systemContext: observation
-        ? { instructions: [config.systemContext?.instructions, observationInstructions(process.env.NANOCLAW_OBSERVATIONS_POLICY)]
+        ? { instructions: [config.systemContext?.instructions, observationInstructions(messages[0]!, process.env.NANOCLAW_OBSERVATIONS_POLICY)]
             .filter(Boolean).join('\n\n') }
         : config.systemContext,
     });
@@ -633,10 +632,10 @@ export async function processQuery(
       } else if (event.type === 'result') {
         if (routing.inReplyTo && opportunityFromId(routing.inReplyTo)) {
           const resultText = event.text ?? '';
-          const decision = !event.isError && parseObservationDecision(resultText);
+          const decision = !event.isError && parseObservationDecision(resultText, morningObservation(routing.inReplyTo));
           let completed = false;
           if (decision && routing.channelType === 'slack' && routing.platformId && routing.threadId === null) {
-            if (decision.action === 'skip' && claimObservationSkip(routing.inReplyTo, routing.platformId, decision)) {
+            if (decision.action === 'skip') {
               await writeMessageOut({
                 id: generateId(),
                 in_reply_to: routing.inReplyTo,
