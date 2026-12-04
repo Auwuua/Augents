@@ -187,3 +187,66 @@ and include a history interval that started before local midnight and
 finished after it. The scheduler replay covers two local nights, with fourteen
 evaluations and four simulated wakes. One morning uses an 08:05 override and
 the next returns to 07:30.
+
+## Enable live observations in an assembled Host
+
+The production integration is opt-in. Use the standard assembly to install
+Slack, Codex and OneCLI. Keep the deployment root separate from the checkout.
+Configure the existing Slack DM and Codex group using the usual `ncl` commands.
+See the [example configuration](fixtures/observations-live.example.json).
+
+Set `NANOCLAW_OBSERVATIONS_CONFIG` in the private deployment environment to
+the configuration path, relative to the deployment root or absolute. Supply
+the stable group, messaging-group and active session IDs, the exact Slack
+adapter instance and DM address, and the authorized owner's namespaced Slack
+user ID. The Host checks that the session is the group's existing top-level
+Slack DM with one shared wiring. Choose the model and effort in the existing group
+configuration. `leanCodex` applies the slim Codex launch flags to that session
+on its next container start, leaving its stored thread available. For an
+already running container, use the normal group restart command.
+
+The live policy reads ATL with `ATL_TOKEN` in the deployment environment.
+Daytime checks occur every 30 minutes. Idle uses the most recent saved
+activity of any category, with the next check one minute after the grace
+period if necessary. Independent checks have independent opportunity IDs.
+The same due check retains its ID during handoff retries. Daytime ends at
+midnight, and bedtime starts at 00:15. A running sleep timer confirms quiet
+until 07:30, including sleep seen before midnight. Morning reads the latest
+saved Sleep category specifically. It sends at most one wake for the night,
+then returns to daytime. Stale and unavailable samples preserve uncertainty.
+A denied ATL credential pauses reads until host restart. The separate CLI
+above remains the offline replay entry for synthetic calendars and overrides.
+
+The Host stores the schedule checkpoint and admission, delivery, and skip
+receipts in private `data/observations.sqlite`. It enqueues an observation
+with its source, status, reason, observation time, optional end time and a
+short expiry. A waking observation runs as its own turn on the original
+Codex continuation. You can set the deployment's `reminderPolicy` string
+to choose the wording and language of the default policy. The model defaults to composing a reminder and can
+choose to skip based on an explicit earlier message in that DM. The runner
+checks the reference against the original mailbox and records consumption of
+one-time requests. The Host validates the route and freshness at delivery
+and records the outcome.
+
+`quota` enables the read-only five-hour window from the existing OneCLI
+Codex grant. Configure exactly one applicable ChatGPT login. `proxyHost`
+can override the proxy hostname advertised by OneCLI when the Host needs a
+different address. The Host holds below-threshold owner messages in a durable
+local queue, retains the native message identity and resumes the original
+session after a fresh read at reset plus one minute. Unknown usage retries
+quietly. When an observation is held, the next evaluation reads ATL again.
+The OneCLI integration requires the local `curl` executable.
+
+Set `OBSERVATIONS_SLACK_WEBHOOK` in the deployment's private environment to
+enable the separate Slack status feed. Use a webhook already approved for
+the intended channel. Logs contain only short local dates, times, phase,
+state, decisions, next query, and delivery or skip results. `slackLabelsFile`
+is optional. It is reread at delivery time and accepts `phases`, `states`,
+`outcomes` and `responses` string maps. `{role}` in an outcome expands to
+`Assistant`. Configuration, webhook, state database, original model
+context and receipts belong to the deployment.
+
+This local integration uses the SQLite Host and runner mailboxes and existing
+Slack wiring. Restarting the Host during an uncertain external send preserves
+the at-most-one attempt boundary. A send whose acknowledgement was lost is
+not reported as delivered.

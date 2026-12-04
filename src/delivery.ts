@@ -31,6 +31,7 @@ import { isUnguarded, type Unguarded } from './guard/index.js';
 import { mapConcurrent } from './concurrency.js';
 import { fanOutboundMessage } from './modules/cross-session-context/index.js';
 import { log } from './log.js';
+import { permitObservationDelivery } from './modules/observations/delivery-policy.js';
 import { recordManagedStateSource } from './modules/managed-state/sources.js';
 import { normalizeOptions } from './channels/ask-question.js';
 import { clearOutbox, readOutboxFiles, withExistingMailboxSession } from './session-manager.js';
@@ -562,6 +563,9 @@ async function deliverMessage(
   if (msg.kind === 'system') {
     await handleSystemAction(content, session);
     return;
+  }
+  if (!(await permitObservationDelivery(msg, content, session))) {
+    throw new Error('Observations response is expired, unapproved, or already attempted');
   }
 
   // Task-run log: the runner mirrors a run's final text here (one-door

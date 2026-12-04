@@ -69,6 +69,7 @@ import { stopTypingRefresh } from './modules/typing/index.js';
 import { log } from './log.js';
 import { validateAdditionalMounts } from './modules/mount-security/index.js';
 import { AGENT_RUNNER_SOURCE_DIR, SHARED_SKILLS_DIR } from './paths.js';
+import { observationsConfig } from './modules/observations/config.js';
 // Provider contracts use a separate barrel so update-skills identity detection
 // remains tied to src/providers/index.ts.
 import './provider-contracts/index.js';
@@ -1468,6 +1469,12 @@ export function composeSessionSpec(input: ComposeSessionSpecInput): SessionSpec 
     TZ: containerConfig.timezone ?? TIMEZONE,
     ...mailboxEnvironment,
   };
+  const observations = observationsConfig();
+  if (observations && observations.target.sessionId === session.id &&
+      observations.target.augentId === session.agent_group_id && containerConfig.provider === 'codex') {
+    if (observations.leanCodex) env.NANOCLAW_CODEX_LEAN = '1';
+    if (observations.reminderPolicy) env.NANOCLAW_OBSERVATIONS_POLICY = observations.reminderPolicy;
+  }
   // The contributed lane (ContainerSpec.contributedEnv): registry-sourced env,
   // exempt from the credential-NAME check and still refused credential VALUES.
   // The model provider's contribution fills first, the gateway's second — a

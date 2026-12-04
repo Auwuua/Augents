@@ -66,6 +66,7 @@ export interface ATLProviderOptions {
   token?: string;
   timezone?: string;
   freshnessMs?: number;
+  historyTypeIds?: readonly string[];
   fetch?: typeof fetch;
   now?: () => number;
 }
@@ -235,6 +236,7 @@ export function createATLProvider(options: ATLProviderOptions = {}) {
   const now = options.now ?? Date.now;
   const timezone = resolveTimezone(options.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone);
   const freshnessMs = options.freshnessMs ?? DEFAULT_FRESHNESS_MS;
+  const historyTypes = options.historyTypeIds && new Set(options.historyTypeIds);
   const token = options.token?.trim();
   const localDay = (ms: number) => formatLocalStamp(new Date(ms), timezone).slice(0, 10);
 
@@ -325,6 +327,7 @@ export function createATLProvider(options: ATLProviderOptions = {}) {
         const { payload, at } = await request(`/api/intervals?page=${page}&size=20`, range);
         const { intervals, last } = normalizeHistoryPage(payload, page);
         for (const entry of intervals) {
+          if (historyTypes && !historyTypes.has(entry.value.category.id)) continue;
           const day = localDay(entry.end);
           if (day < yesterday || day > today || entry.end > at) continue;
           if (!newest || entry.end > newest.end) newest = entry;

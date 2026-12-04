@@ -27,6 +27,7 @@ import { getGatewayProvider } from './gateway-providers/index.js';
 import { routeInbound } from './router.js';
 import { log } from './log.js';
 import { enforceUpgradeTripwire } from './upgrade-state.js';
+import { observationsConfig } from './modules/observations/config.js';
 
 // Response registry lives in response-registry.ts to break the
 // circular import cycle: src/index.ts imports src/modules/index.js for side
@@ -170,11 +171,12 @@ async function main(): Promise<void> {
     resumeGatewaySessionAdmission,
   );
   await adoptRunningSessions();
-  releaseInbound();
 
   // 6. Start registered host modules. Imports only registered callbacks; the
   // actual work begins here, after DB + delivery are ready and before polls.
+  if (observationsConfig()) await import('./modules/observations/host.js');
   await startHostModules({ db, deliveryAdapter, signal: hostAbortController.signal });
+  releaseInbound();
 
   // 6. Start delivery polls
   startActiveDeliveryPoll();

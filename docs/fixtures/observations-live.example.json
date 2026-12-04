@@ -1,0 +1,18 @@
+{
+  "timezone": "America/Los_Angeles",
+  "sleepTypeIds": ["SYNTHETIC_SLEEP_CATEGORY"],
+  "graceMinutes": 30,
+  "target": {
+    "augentId": "ag-example",
+    "messagingGroupId": "mg-example",
+    "sessionId": "sess-example",
+    "ownerUserId": "slack:UTEST",
+    "platformId": "slack:DTEST",
+    "instance": "slack-example"
+  },
+  "leanCodex": true,
+  "quota": {
+    "minimumRemainingPercent": 2
+  },
+  "slackLabelsFile": "observations-slack-labels.json"
+}

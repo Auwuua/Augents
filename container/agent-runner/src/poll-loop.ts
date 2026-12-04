@@ -8,6 +8,7 @@ import {
 } from './db/messages-in.js';
 import { getUndeliveredMessages, writeMessageOut, type MessageOutRow } from './db/messages-out.js';
 import { clearStaleProcessingAcks } from './db/container-state.js';
+import { claimObservationSkip } from './db/observation-response.js';
 import { resolveDestinationThread } from './db/session-routing.js';
 import { touchHeartbeat } from './heartbeat.js';
 import { getAgentMailbox } from './mailbox/index.js';
@@ -32,6 +33,10 @@ import {
 } from './formatter.js';
 import { stripHarnessTagArtifacts } from './harness-tag-strip.js';
 import { isUploadTraceCommand, uploadTrace } from './upload-trace.js';
+import {
+  isObservation, observationBatch, opportunityFromId, parseObservationDecision,
+  observationInstructions, usableObservation,
+} from './assistant-observation.js';
 import type { AgentProvider, AgentQuery, ProviderEvent, ProviderExchange } from './providers/types.js';
 import type { ProviderRuntimeContract } from './provider-contracts/registry.js';
 
@@ -127,7 +132,7 @@ export async function runPollLoop(config: PollLoopConfig): Promise<void> {
   while (true) {
     if (config.signal?.aborted) return;
     // Skip system messages — they're responses for MCP tools (e.g., ask_user_question)
-    const messages = getPendingMessages(isFirstPoll).filter((m) => m.kind !== 'system');
+    const messages = observationBatch(getPendingMessages(isFirstPoll).filter((m) => m.kind !== 'system'));
     isFirstPoll = false;
     pollCount++;
 
@@ -158,6 +163,12 @@ export async function runPollLoop(config: PollLoopConfig): Promise<void> {
     markProcessing(ids);
 
     const routing = extractRouting(messages);
+    const observation = messages.length === 1 && isObservation(messages[0]!);
+    if (observation && !usableObservation(messages[0]!)) {
+      markCompleted(ids);
+      log('Expired or invalid Assistant observation skipped');
+      continue;
+    }
 
     // Command handling: the host router gates filtered and unauthorized
     // admin commands before they reach the container. The only command
@@ -243,7 +254,10 @@ export async function runPollLoop(config: PollLoopConfig): Promise<void> {
       prompt,
       continuation,
       cwd: config.cwd,
-      systemContext: config.systemContext,
+      systemContext: observation
+        ? { instructions: [config.systemContext?.instructions, observationInstructions(process.env.NANOCLAW_OBSERVATIONS_POLICY)]
+            .filter(Boolean).join('\n\n') }
+        : config.systemContext,
     });
     // Process the query while concurrently polling for new messages
     const skippedSet = new Set(skipped.map((s) => s.id));
@@ -463,14 +477,22 @@ export async function processQuery(
   // will kill the container and messages get reset to pending.
   let pollInFlight = false;
   let endedForCommand = false;
+  let drainingForObservation = false;
   let mailboxFailureStreak = 0;
   const pollHandle = setInterval(() => {
-    if (done || pollInFlight || endedForCommand) return;
+    if (done || pollInFlight || endedForCommand || drainingForObservation) return;
     pollInFlight = true;
 
     void (async () => {
       try {
         const pending = getPendingMessages();
+        if (opportunityFromId(routing.inReplyTo) || pending.some(isObservation)) {
+          // Finish the current response before giving the Host observation
+          // its own turn in the same continuation. Never steer a user turn.
+          drainingForObservation = true;
+          query.end();
+          return;
+        }
 
         // Slash commands need a fresh query: /clear resets the SDK's
         // resume id (fixed at sdkQuery() time); admin/passthrough commands
@@ -609,6 +631,42 @@ export async function processQuery(
           midTurnTail = scan.tail;
         }
       } else if (event.type === 'result') {
+        if (routing.inReplyTo && opportunityFromId(routing.inReplyTo)) {
+          const resultText = event.text ?? '';
+          const decision = !event.isError && parseObservationDecision(resultText);
+          let completed = false;
+          if (decision && routing.channelType === 'slack' && routing.platformId && routing.threadId === null) {
+            if (decision.action === 'skip' && claimObservationSkip(routing.inReplyTo, routing.platformId, decision)) {
+              await writeMessageOut({
+                id: generateId(),
+                in_reply_to: routing.inReplyTo,
+                kind: 'system',
+                content: JSON.stringify({ action: 'augents_observation_skip', observationId: routing.inReplyTo }),
+              });
+            } else {
+              await writeMessageOut({
+                id: generateId(),
+                in_reply_to: routing.inReplyTo,
+                kind: 'chat',
+                platform_id: routing.platformId,
+                channel_type: routing.channelType,
+                thread_id: null,
+                content: JSON.stringify({ text: decision.text, observationDecision: 'send' }),
+              });
+            }
+            completed = true;
+          }
+          markCompleted(initialBatchIds);
+          notifyExchangeComplete(onExchangeComplete, {
+            prompt: archivePrompts.shift() ?? initialPrompt,
+            result: resultText,
+            continuation: queryContinuation ?? initialContinuation,
+            status: completed ? 'completed' : 'undelivered',
+          });
+          answering = false;
+          query.end();
+          continue;
+        }
         // A result — with or without text — means the turn is done. Mark
         // the initial batch completed now so the host sweep doesn't see
         // stale 'processing' claims while the query stays open for

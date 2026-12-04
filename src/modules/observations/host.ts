@@ -1,0 +1,399 @@
+import fs from 'node:fs';
+import path from 'node:path';
+
+import Database from 'better-sqlite3';
+
+import type { InboundEvent } from '../../channels/adapter.js';
+import { DATA_DIR } from '../../config.js';
+import { getContainerConfig } from '../../db/container-configs.js';
+import { getMessagingGroup, getMessagingGroupAgents } from '../../db/messaging-groups.js';
+import { getSession } from '../../db/sessions.js';
+import { registerDeliveryAction, registerPostDeliveryHook, type ChannelDeliveryAdapter } from '../../delivery.js';
+import { getGatewayProvider } from '../../gateway-providers/index.js';
+import { unguarded } from '../../guard/index.js';
+import { onHostShutdown, onHostStart } from '../../host-lifecycle.js';
+import { log } from '../../log.js';
+import {
+  observationId,
+  observationText,
+  opportunityFromId,
+  validObservation,
+  type ObservationEvent,
+} from '../../observations/event.js';
+import { createDeploymentATLProvider } from '../../observations/index.js';
+import { checkObservations, MINUTE } from '../../observations/live-schedule.js';
+import { codexQuotaDecision, quotaNotice } from '../../observations/quota.js';
+import { createStatusFormatter, type StatusLabels } from '../../observations/status.js';
+import { requestWake } from '../../request-wake.js';
+import { registerMessageInterceptor, routeInbound } from '../../router.js';
+import { sessionDir, writeSessionMessage } from '../../session-manager.js';
+import type { Session } from '../../types.js';
+
+import { observationsConfig, type ObservationsConfig } from './config.js';
+import { setObservationDeliveryPolicy } from './delivery-policy.js';
+import { openObservationStore } from './store.js';
+
+const role = 'Assistant';
+
+export async function originalDM(target: ObservationsConfig['target']) {
+  const group = await getMessagingGroup(target.messagingGroupId);
+  const session = await getSession(target.sessionId);
+  if (
+    !group ||
+    group.is_group ||
+    group.channel_type !== 'slack' ||
+    group.platform_id !== target.platformId ||
+    (group.instance ?? 'slack') !== target.instance ||
+    group.detached_at ||
+    group.denied_at ||
+    !session ||
+    session.status !== 'active' ||
+    session.agent_group_id !== target.augentId ||
+    session.messaging_group_id !== group.id ||
+    session.thread_id !== null
+  )
+    return;
+  const wirings = await getMessagingGroupAgents(group.id);
+  if (
+    wirings.length !== 1 ||
+    wirings[0].agent_group_id !== target.augentId ||
+    wirings[0].session_mode !== 'shared' ||
+    wirings[0].threads === 1
+  )
+    return;
+  const provider = await getContainerConfig(target.augentId);
+  if ((provider?.provider ?? session.agent_provider) !== 'codex') return;
+  return { session, group, instance: group.instance ?? 'slack' };
+}
+
+function inboundHas(session: Session, id: string) {
+  const file = path.join(sessionDir(session.agent_group_id, session.id), 'inbound.db');
+  if (!fs.existsSync(file)) return false;
+  const db = new Database(file, { readonly: true, fileMustExist: true });
+  try {
+    return !!db.prepare('SELECT 1 FROM messages_in WHERE id = ?').get(id);
+  } finally {
+    db.close();
+  }
+}
+
+function isOwnerDM(event: InboundEvent, address: NonNullable<Awaited<ReturnType<typeof originalDM>>>, owner: string) {
+  if (
+    event.channelType !== 'slack' ||
+    (event.instance ?? 'slack') !== address.instance ||
+    event.platformId !== address.group.platform_id ||
+    event.message.kind !== 'chat-sdk' ||
+    event.message.isGroup
+  )
+    return false;
+  try {
+    const content = JSON.parse(event.message.content);
+    return (
+      typeof content.senderId === 'string' &&
+      'slack:' + content.senderId === owner &&
+      !content.author?.isBot &&
+      !content.author?.isMe
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function startObservationHost(
+  config: ObservationsConfig,
+  delivery: ChannelDeliveryAdapter,
+  signal: AbortSignal,
+) {
+  const { target } = config;
+  fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
+  const store = openObservationStore(path.join(DATA_DIR, 'observations.sqlite'));
+  const state = store.readSchedule();
+  const provider = createDeploymentATLProvider(undefined, { timezone: config.timezone, freshnessMs: 0 });
+  const sleepProvider = createDeploymentATLProvider(undefined, {
+    timezone: config.timezone,
+    freshnessMs: 0,
+    historyTypeIds: config.sleepTypeIds,
+  });
+  const readQuota = async () => {
+    if (!config.quota) return { status: 'available' as const };
+    const gateway = getGatewayProvider();
+    let window;
+    try {
+      window = await gateway.readCodexQuota?.(target.augentId, config.quota.proxyHost);
+    } catch {
+      /* Treat a provider failure as unknown. */
+    }
+    return codexQuotaDecision(window, Date.now(), config.quota.minimumRemainingPercent);
+  };
+  const replaying = new WeakSet<InboundEvent>();
+  let checkAt = state.nextAt ?? 0;
+  let slackAfter = 0;
+  const running = new Set<Promise<void>>();
+  let closing = false;
+
+  function interval(name: string, action: () => Promise<void>, ms: number) {
+    let busy = false;
+    return setInterval(() => {
+      if (busy || closing || signal.aborted) return;
+      busy = true;
+      const pending = action().catch(() => {
+        log.warn('Observations operation failed', { operation: name });
+      });
+      running.add(pending);
+      void pending.finally(() => {
+        busy = false;
+        running.delete(pending);
+      });
+    }, ms).unref();
+  }
+
+  function eventActive(event: ObservationEvent, now = Date.now()) {
+    return (
+      validObservation(event) &&
+      now >= Date.parse(event.observedAt) &&
+      now < Date.parse(event.expiresAt) &&
+      (event.phase === 'morning' || !(Date.parse(state.sleepObservedAt ?? '') >= Date.parse(event.observedAt)))
+    );
+  }
+
+  const timers = [
+    interval(
+      'schedule',
+      async () => {
+        if (Date.now() < checkAt) return;
+        const result = await checkObservations(
+          config,
+          state,
+          {
+            current: provider.getATLCurrentState,
+            latest: provider.getATLLatestActivity,
+            latestSleep: sleepProvider.getATLLatestActivity,
+          },
+          async (event) => {
+            const quota = await readQuota();
+            if (quota.status !== 'available') {
+              return {
+                retryAt: quota.retryAt,
+                reason: quota.status === 'low' ? 'wake_deferred_quota_reset' : 'wake_deferred_quota_unknown',
+              };
+            }
+            const address = await originalDM(target);
+            if (!address) return 'wake_pending_host';
+            if (signal.aborted || !eventActive(event)) return 'wake_rejected_stale';
+            const current = store.wake(event.opportunityId);
+            if (current?.admission === 'admitted') return 'duplicate_opportunity';
+            const id = observationId(event.opportunityId);
+            if (!inboundHas(address.session, id)) {
+              store.reserve(event, address.session.id);
+              await writeSessionMessage(target.augentId, address.session.id, {
+                id,
+                kind: 'webhook',
+                timestamp: event.observedAt,
+                platformId: address.group.platform_id,
+                channelType: 'slack',
+                content: JSON.stringify({ source: 'augents-observations', event: 'contact', payload: event }),
+              });
+            }
+            store.admit(event.opportunityId);
+            void requestWake(address.session, 'inbound-message').catch(() => {});
+            return 'wake_enqueued';
+          },
+        );
+        store.saveCheck(state, result && { ...result, type: 'check', role });
+        checkAt = result ? (result.nextAt ? Date.parse(result.nextAt) : Infinity) : (state.nextAt ?? 0);
+      },
+      1000,
+    ),
+  ];
+
+  async function notify(id: string, address: NonNullable<Awaited<ReturnType<typeof originalDM>>>, reset: number) {
+    if (!store.claimNotice(id)) return;
+    await delivery.deliver(
+      'slack',
+      address.group.platform_id,
+      null,
+      'chat',
+      JSON.stringify({ text: quotaNotice(reset, config.timezone) }),
+      undefined,
+      address.instance,
+    );
+  }
+
+  if (config.quota)
+    timers.push(
+      interval(
+        'quota replay',
+        async () => {
+          const row = store.due(Date.now());
+          if (!row?.payload) return;
+          const address = await originalDM(target);
+          if (!address || row.session !== address.session.id) {
+            store.reschedule(row.id, Date.now() + MINUTE);
+            return;
+          }
+          if (inboundHas(address.session, row.id)) {
+            store.clearDeferred(row.id);
+            return;
+          }
+          const quota = await readQuota();
+          if (quota.status !== 'available') {
+            store.reschedule(row.id, quota.retryAt);
+            if (quota.status === 'low') await notify(row.id, address, quota.resetsAt);
+            return;
+          }
+          const event = JSON.parse(row.payload) as InboundEvent;
+          const current = await originalDM(target);
+          if (!current || current.session.id !== row.session || !isOwnerDM(event, current, target.ownerUserId)) {
+            store.reschedule(row.id, Date.now() + MINUTE);
+            return;
+          }
+          replaying.add(event);
+          // Save before routing so an interrupted callback can reconcile the native receipt.
+          store.reschedule(row.id, Date.now() + 15_000);
+          await routeInbound(event);
+          if (inboundHas(address.session, row.id)) store.clearDeferred(row.id);
+        },
+        1000,
+      ),
+    );
+
+  if (config.slack) {
+    const { webhook, labelsFile } = config.slack;
+    const format = createStatusFormatter(config.timezone);
+    store.initializeStatusCursor();
+    timers.push(
+      interval(
+        'Slack status feed',
+        async () => {
+          if (Date.now() < slackAfter) return;
+          const cursor = store.statusCursor();
+          const row = store.nextStatus(cursor);
+          if (!row) return;
+          let labels: StatusLabels | undefined;
+          if (labelsFile) {
+            try {
+              labels = JSON.parse(fs.readFileSync(labelsFile, 'utf8'));
+            } catch {
+              /* A partial edit uses the defaults. */
+            }
+          }
+          const text = format(row.entry, labels);
+          store.markStatus(row.id);
+          const response = await fetch(webhook, {
+            method: 'POST',
+            redirect: 'error',
+            signal: AbortSignal.timeout(8000),
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ text, mrkdwn: false, unfurl_links: false, unfurl_media: false }),
+          });
+          if (!response.ok || (await response.text()).trim() !== 'ok') {
+            if (response.status >= 400 && response.status < 500) store.markStatus(cursor);
+            slackAfter = Date.now() + MINUTE;
+            log.warn('Observations Slack response not confirmed', { status: response.status });
+          }
+        },
+        2000,
+      ),
+    );
+  }
+
+  return {
+    async defer(event: InboundEvent) {
+      if (!config.quota || closing || replaying.has(event) || event.channelType !== 'slack') return false;
+      const address = await originalDM(target);
+      if (!address || !isOwnerDM(event, address, target.ownerUserId)) return false;
+      const id = event.message.id + ':' + target.augentId;
+      if (store.deferred(id) || inboundHas(address.session, id)) return true;
+      const quota = await readQuota();
+      if (quota.status === 'available') return false;
+      store.defer(id, address.session.id, event, quota.retryAt);
+      if (quota.status === 'low') {
+        await notify(id, address, quota.resetsAt).catch(() => {
+          log.warn('Observations quota notice not confirmed');
+        });
+      }
+      return true;
+    },
+    authorize: async (
+      id: string,
+      message: { kind: string; platformId: string | null; channelType: string | null; threadId: string | null },
+      content: unknown,
+      session: Session,
+    ) => {
+      const address = await originalDM(target);
+      const row = store.wake(id);
+      if (
+        !address ||
+        address.session.id !== session.id ||
+        session.agent_group_id !== target.augentId ||
+        row?.session !== session.id ||
+        !eventActive(JSON.parse(row.payload)) ||
+        message.channelType !== 'slack' ||
+        message.platformId !== address.group.platform_id ||
+        message.threadId !== null ||
+        message.kind !== 'chat'
+      )
+        return false;
+      const result = content as {
+        observationDecision?: string;
+        text?: string;
+        files?: unknown;
+        type?: unknown;
+        operation?: unknown;
+      } | null;
+      return (
+        !!result &&
+        result.observationDecision === 'send' &&
+        typeof result.text === 'string' &&
+        observationText(result.text) === result.text &&
+        !result.files &&
+        !result.type &&
+        !result.operation &&
+        store.claim(id)
+      );
+    },
+    finish(id: string, session: Session, outcome: 'posted' | 'skipped') {
+      if (
+        session.id !== target.sessionId ||
+        session.agent_group_id !== target.augentId ||
+        store.wake(id)?.session !== session.id
+      )
+        return;
+      store.finish(id, outcome, { type: 'response', role, at: new Date().toISOString(), outcome });
+    },
+    async stop() {
+      closing = true;
+      timers.forEach(clearInterval);
+      await Promise.allSettled(running);
+      store.close();
+    },
+  };
+}
+
+let runtime: ReturnType<typeof startObservationHost> | undefined;
+registerMessageInterceptor((event) => runtime?.defer(event) ?? Promise.resolve(false));
+registerDeliveryAction(
+  'augents_observation_skip',
+  async (content, session) => {
+    const id = typeof content.observationId === 'string' && opportunityFromId(content.observationId);
+    if (id) runtime?.finish(id, session, 'skipped');
+  },
+  unguarded('local Observations receipt scoped to an already admitted original DM'),
+);
+registerPostDeliveryHook((message, session) => {
+  const id = opportunityFromId(message.inReplyTo);
+  if (id) runtime?.finish(id, session, 'posted');
+});
+onHostStart(({ deliveryAdapter, signal }) => {
+  const config = observationsConfig();
+  if (config) {
+    runtime = startObservationHost(config, deliveryAdapter, signal);
+    setObservationDeliveryPolicy(runtime.authorize);
+  }
+});
+onHostShutdown(async () => {
+  const previous = runtime;
+  runtime = undefined;
+  setObservationDeliveryPolicy(undefined);
+  await previous?.stop();
+});

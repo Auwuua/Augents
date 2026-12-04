@@ -125,6 +125,8 @@ export type GatewayConnectionResult =
 
 export interface GatewayProviderDefinition {
   kind: string;
+  /** Optional read-only Codex subscription usage for an existing group grant. */
+  readCodexQuota?(agentGroupId: string, proxyHost?: string): Promise<{ usedPercent: number; resetsAt: number } | undefined>;
   /** Shared approval health for separated host processes. Missing/expired leases must read false. */
   availability?: {
     /** Only the process owning the approval subscription publishes; refreshes a bounded lease. */

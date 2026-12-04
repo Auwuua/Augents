@@ -18,6 +18,12 @@ function log(msg: string): void {
 const INIT_TIMEOUT_MS = 30_000;
 
 export const CODEX_APP_SERVER_ARGS = ['--dangerously-bypass-hook-trust', 'app-server', '--listen', 'stdio://'] as const;
+const LEAN_CODEX_ARGS = [
+  '--disable', 'shell_tool', '--disable', 'apps', '--disable', 'plugins',
+  '--disable', 'remote_plugin', '--disable', 'recommended_plugins', '--disable', 'multi_agent',
+  '--disable', 'multi_agent_v2', '--disable', 'skill_mcp_dependency_install',
+  '-c', 'skills.include_instructions=false', '-c', 'skills.bundled.enabled=false',
+] as const;
 
 export interface CodexMemorySessionHook {
   readonly command: string;
@@ -135,7 +141,8 @@ export interface TurnParams {
 export function spawnCodexAppServer(): AppServer {
   // NanoClaw generates the hook config and has no interactive user available
   // to approve hook trust inside the container.
-  const args = [...CODEX_APP_SERVER_ARGS];
+  const args = process.env.NANOCLAW_CODEX_LEAN === '1'
+    ? [...LEAN_CODEX_ARGS, ...CODEX_APP_SERVER_ARGS] : [...CODEX_APP_SERVER_ARGS];
   log(`Spawning: codex ${args.join(' ')}`);
 
   const proc = spawn('codex', args, {

@@ -1,3 +1,8 @@
+import { execFile } from 'node:child_process';
+import fs from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+
 import { normalizeGatewayApprovalSummary } from '../gateway-approval-summary.js';
 /** OneCLI typed configuration and supervised native approval adapter. */
 import { OneCLI, ApprovalClient, type ContainerConfig, type ApprovalRequest } from '@onecli-sh/sdk';
@@ -423,8 +428,52 @@ function buildQuestion(request: ApprovalRequest, agentName: string): string {
   return lines.join('\n').slice(0, 2_600);
 }
 
+async function readCodexQuota(agentGroupId: string, proxyHost?: string) {
+  let directory: string | undefined;
+  try {
+    const config = await onecli.getContainerConfig({ agent: agentGroupId });
+    const proxy = new URL(config.env.HTTPS_PROXY);
+    if (proxy.protocol !== 'http:' || !proxy.username || !proxy.password || proxy.search || proxy.hash) return;
+    if (proxyHost || proxy.hostname === 'host.docker.internal') proxy.hostname = proxyHost ?? '127.0.0.1';
+    const stub = config.credentialStubs?.find(item => item.containerPath === '/home/node/.codex/auth.json');
+    const account = await stubAccountId(config);
+    const token: unknown = stub && JSON.parse(stub.content).tokens?.access_token;
+    if (!account || typeof token !== 'string' || !token) return;
+    directory = await fs.mkdtemp(path.join(tmpdir(), 'augents-quota-'));
+    const ca = path.join(directory, 'onecli.pem');
+    await fs.writeFile(ca, config.caCertificate, { mode: 0o600 });
+    // OneCLI replaces the stand-in in transit. Credentials never enter argv.
+    const settings = [
+      'url = "https://chatgpt.com/backend-api/wham/usage"',
+      'proxy = ' + JSON.stringify(proxy.href), 'cacert = ' + JSON.stringify(ca),
+      'header = ' + JSON.stringify('Authorization: Bearer ' + token),
+      'header = ' + JSON.stringify('ChatGPT-Account-ID: ' + account),
+      'noproxy = ""', 'silent', 'fail', 'max-time = 12',
+    ].join('\n');
+    const response = await new Promise<string>((resolve, reject) => {
+      const child = execFile('curl', ['-q', '--config', '-'], {
+        encoding: 'utf8', timeout: 14_000, maxBuffer: 262_144,
+      }, (error, stdout) => error ? reject(new Error('Codex quota read failed')) : resolve(stdout));
+      child.stdin?.on('error', () => {});
+      child.stdin?.end(settings);
+    });
+    const data = JSON.parse(response);
+    if (data.account_id !== account) return;
+    const windows = [data.rate_limit?.primary_window, data.rate_limit?.secondary_window]
+      .filter(window => window?.limit_window_seconds === 18_000);
+    if (windows.length === 1 && typeof windows[0].used_percent === 'number' && Number.isSafeInteger(windows[0].reset_at)) {
+      return { usedPercent: windows[0].used_percent as number, resetsAt: windows[0].reset_at * 1000 };
+    }
+  } catch {
+    // The caller treats missing, malformed, and unreachable usage as unknown.
+  } finally {
+    if (directory) await fs.rm(directory, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
 registerGatewayProvider({
   kind: 'onecli',
+  readCodexQuota,
   connections: {
     async connect() {
       const consoleUrl = process.env.ONECLI_CONSOLE_URL || env.ONECLI_CONSOLE_URL;

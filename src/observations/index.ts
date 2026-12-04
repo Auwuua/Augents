@@ -10,7 +10,7 @@ export type { ATLScheduleConfig, ATLScheduleDecision } from './scheduler.js';
 
 export function createDeploymentATLProvider(
   root = getDeploymentRoot(),
-  options: Pick<ATLProviderOptions, 'timezone' | 'freshnessMs'> = {},
+  options: Pick<ATLProviderOptions, 'timezone' | 'freshnessMs' | 'historyTypeIds'> = {},
 ) {
   const env = readEnvFile(['ATL_TOKEN', 'TZ'], root);
   const timezone = [process.env.TZ, env.TZ, Intl.DateTimeFormat().resolvedOptions().timeZone].find(

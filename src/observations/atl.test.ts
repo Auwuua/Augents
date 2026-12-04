@@ -194,6 +194,27 @@ describe('ATL current state', () => {
 });
 
 describe('ATL latest saved activity', () => {
+  it('can select the latest saved sleep even when a newer activity has ended', async () => {
+    const f = apiFixture();
+    f.set(
+      '/api/intervals',
+      page([
+        interval('newer-work', '2026-12-02T08:04:00Z', '2026-12-02T08:05:00Z'),
+        { ...interval('night-sleep', '2026-12-02T03:00:00Z', '2026-12-02T08:03:00Z'), typeId: 'sleep' },
+      ]),
+    );
+    f.set('/api/types', [TYPE, { id: 'sleep', name: 'Synthetic sleep' }]);
+    const morning = createATLProvider({
+      token: 'fixture-auth-value',
+      timezone: 'America/Los_Angeles',
+      historyTypeIds: ['sleep'],
+      now: () => NOW,
+      fetch: f.fetch,
+    });
+    expect(await morning.getATLLatestActivity()).toMatchObject({ status: 'found', activity: { id: 'night-sleep' } });
+    expect(await f.provider.getATLLatestActivity()).toMatchObject({ status: 'found', activity: { id: 'newer-work' } });
+  });
+
   it('queries yesterday and today in the deployment timezone and sorts across pages by end time', async () => {
     const f = apiFixture();
     f.set('/api/types', [TYPE]);
