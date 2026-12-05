@@ -1,6 +1,6 @@
 import { formatLocalStamp, parseZonedToUtc } from '../timezone.js';
 import type { ATLCurrentState, ATLLatestActivity } from './atl.js';
-import type { ObservationEvent, ObservationPhase } from './event.js';
+import { mayRemindDuringDay, type ObservationEvent, type ObservationPhase } from './event.js';
 import { defaultObservationTiming, type ObservationTiming } from './preferences.js';
 
 export const MINUTE = 60_000;
@@ -148,7 +148,7 @@ export async function checkObservations(
     phase === 'day' ? [] : current.timers.filter((timer) => settings.sleepTypeIds.includes(timer.category.id));
   const needsLatest =
     fresh(current, clock()) &&
-    ((phase === 'day' && current.status === 'idle') || (phase === 'morning' && !sleep.length));
+    ((phase === 'day' && mayRemindDuringDay(current.status)) || (phase === 'morning' && !sleep.length));
   const latest = needsLatest ? await (phase === 'morning' ? readers.latestSleep() : readers.latest()) : undefined;
   const after = clock();
   const interval =
@@ -174,7 +174,7 @@ export async function checkObservations(
     return { at: iso(after), phase, status: current.status, outcome: 'atl_authorization_paused', nextAt: null };
   }
   if (fresh(current, after)) {
-    if (phase === 'day' && current.status !== 'idle') {
+    if (phase === 'day' && !mayRemindDuringDay(current.status)) {
       outcome = 'atl_' + current.status;
     } else if (sleep.some((timer) => timer.status === 'running')) {
       outcome = 'sleep_running';

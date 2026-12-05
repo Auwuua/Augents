@@ -206,11 +206,11 @@ on its next container start, leaving its stored thread available. For an
 already running container, use the normal group restart command.
 
 The live policy reads ATL with `ATL_TOKEN` in the deployment environment.
-Daytime checks occur every 30 minutes. Idle uses the most recent saved
+Daytime checks occur every 30 minutes. Idle and paused timers use the most recent saved
 activity of any category, with the next check one minute after the grace
 period if necessary. Independent checks have independent opportunity IDs.
 The same due check retains its ID during handoff retries. Daytime ends at
-midnight by default, and bedtime starts at 00:15 by default. Any running or paused timer
+midnight by default, and bedtime starts at 00:15 by default. A running timer
 during daytime skips that check and keeps the daytime interval. When bedtime checks
 confirm a running sleep timer, the scheduler goes quiet until the morning
 start. Morning reads the latest saved Sleep category specifically. It sends

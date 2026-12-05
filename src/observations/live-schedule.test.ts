@@ -4,7 +4,7 @@ import path from 'node:path';
 import { expect, it, vi } from 'vitest';
 import type { ATLCurrentState, ATLLatestActivity } from './atl.js';
 import { checkObservations, liveWindow, type LiveScheduleState } from './live-schedule.js';
-import type { ObservationEvent } from './event.js';
+import { validObservation, type ObservationEvent } from './event.js';
 import { createStatusFormatter } from './status.js';
 import { codexQuotaDecision } from './quota.js';
 import { readObservationPreferences } from './preferences.js';
@@ -236,20 +236,35 @@ it('handles all daytime timers by status, even with an old quiet checkpoint', as
   t.at('2026-12-05T12:00:00-08:00');
   t.timer('running', 'other');
   expect(await t.check(state)).toMatchObject({ phase: 'day', outcome: 'atl_running' });
-  t.at('2026-12-05T12:30:00-08:00');
-  t.timer('paused', 'sleep');
-  expect(await t.check(state)).toMatchObject({ phase: 'day', outcome: 'atl_paused' });
-  t.at('2026-12-05T13:00:00-08:00');
-  t.timer('paused', 'other');
-  expect(await t.check(state)).toMatchObject({ phase: 'day', outcome: 'atl_paused' });
   expect(t.readers.latest).not.toHaveBeenCalled();
   expect(t.readers.latestSleep).not.toHaveBeenCalled();
   expect(t.admitted).toHaveLength(0);
-  t.at('2026-12-05T13:30:00-08:00');
+  t.at('2026-12-05T12:30:00-08:00');
   t.timer(undefined);
   t.interval('2026-12-05T11:00:00-08:00', '2026-12-05T11:20:00-08:00');
   expect(await t.check(state)).toMatchObject({ phase: 'day', outcome: 'wake_enqueued' });
   expect(liveWindow(Date.parse('2026-12-06T00:15:00-08:00'), settings.timezone, state).phase).toBe('bedtime');
+});
+
+it('applies idle grace to a paused daytime timer and retains the ATL status in the reminder', async () => {
+  const t = timeline('2026-12-05T11:30:00-08:00', { graceMinutes: 20 });
+  const state: LiveScheduleState = { morningComplete: '2026-12-05' };
+  t.timer('paused', 'sleep');
+  t.interval('2026-12-05T10:40:00-08:00', '2026-12-05T11:12:00-08:00');
+  expect(await t.check(state)).toMatchObject({
+    phase: 'day',
+    status: 'paused',
+    outcome: 'activity_grace_period',
+    nextAt: '2026-12-05T19:33:00.000Z',
+  });
+  expect(t.admitted).toHaveLength(0);
+  t.at('2026-12-05T11:33:00-08:00');
+  expect(await t.check(state)).toMatchObject({ phase: 'day', status: 'paused', outcome: 'wake_enqueued' });
+  expect(t.admitted).toHaveLength(1);
+  expect(t.admitted[0]).toMatchObject({ reason: 'activity_grace_elapsed', status: 'paused' });
+  expect(validObservation(t.admitted[0]!)).toBe(true);
+  expect(t.readers.latest).toHaveBeenCalledTimes(2);
+  expect(t.readers.latestSleep).not.toHaveBeenCalled();
 });
 
 it('waits for bedtime to confirm quiet, then resumes one morning opportunity', async () => {

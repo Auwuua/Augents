@@ -27,6 +27,9 @@ export function opportunityFromId(id: string | null | undefined): string | undef
   const opportunity = id.slice(prefix.length);
   return validOpportunity.test(opportunity) ? opportunity : undefined;
 }
+export function mayRemindDuringDay(status: string): boolean {
+  return status === 'idle' || status === 'paused';
+}
 export function validObservation(event: ObservationEvent): boolean {
   if (
     !event ||
@@ -45,7 +48,7 @@ export function validObservation(event: ObservationEvent): boolean {
     expires > observed &&
     expires <= observed + 180_000 &&
     (event.phase === 'bedtime' ? ended === undefined : ended !== undefined && ended < expires) &&
-    (event.phase !== 'day' || event.status === 'idle')
+    (event.phase !== 'day' || mayRemindDuringDay(event.status))
   );
 }
 

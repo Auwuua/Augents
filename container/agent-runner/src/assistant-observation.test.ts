@@ -115,7 +115,7 @@ test('consecutive reminders can each be skipped based on the original conversati
       observedAt: iso(now - 1000),
       expiresAt: iso(now + 150_000),
       endedAt: iso(now - 3600_000),
-      status: 'idle',
+      status: seq === 4 ? 'paused' : 'idle',
     };
     inbound.run(
       id,
