@@ -159,7 +159,7 @@ it('uses configured first checks, per-phase intervals, and the daytime grace rec
   expect(await t.check(state)).toMatchObject({ phase: 'day', outcome: 'wake_enqueued' });
 });
 
-it('skips a daytime nap while retaining normal day checks, even with an old quiet checkpoint', async () => {
+it('handles all daytime timers by status, even with an old quiet checkpoint', async () => {
   const t = timeline('2026-12-05T11:30:00-08:00');
   const state: LiveScheduleState = {
     phase: 'quiet',
@@ -171,11 +171,23 @@ it('skips a daytime nap while retaining normal day checks, even with an old quie
   t.timer('running', 'sleep');
   expect(await t.check(state)).toMatchObject({
     phase: 'day',
-    outcome: 'sleep_running',
+    outcome: 'atl_running',
     nextAt: '2026-12-05T20:00:00.000Z',
   });
   expect(t.admitted).toHaveLength(0);
   t.at('2026-12-05T12:00:00-08:00');
+  t.timer('running', 'other');
+  expect(await t.check(state)).toMatchObject({ phase: 'day', outcome: 'atl_running' });
+  t.at('2026-12-05T12:30:00-08:00');
+  t.timer('paused', 'sleep');
+  expect(await t.check(state)).toMatchObject({ phase: 'day', outcome: 'atl_paused' });
+  t.at('2026-12-05T13:00:00-08:00');
+  t.timer('paused', 'other');
+  expect(await t.check(state)).toMatchObject({ phase: 'day', outcome: 'atl_paused' });
+  expect(t.readers.latest).not.toHaveBeenCalled();
+  expect(t.readers.latestSleep).not.toHaveBeenCalled();
+  expect(t.admitted).toHaveLength(0);
+  t.at('2026-12-05T13:30:00-08:00');
   t.timer(undefined);
   t.interval('2026-12-05T11:00:00-08:00', '2026-12-05T11:20:00-08:00');
   expect(await t.check(state)).toMatchObject({ phase: 'day', outcome: 'wake_enqueued' });
@@ -186,7 +198,7 @@ it('waits for bedtime to confirm quiet, then resumes one morning opportunity', a
   const t = timeline('2026-12-03T23:45:00-08:00');
   const state: LiveScheduleState = { morningComplete: '2026-12-03' };
   t.timer('running', 'sleep');
-  expect(await t.check(state)).toMatchObject({ outcome: 'sleep_running', nextAt: '2026-12-04T08:15:00.000Z' });
+  expect(await t.check(state)).toMatchObject({ outcome: 'atl_running', nextAt: '2026-12-04T08:15:00.000Z' });
   expect(state.sleepNight).toBeUndefined();
   t.at('2026-12-04T00:00:00-08:00');
   expect(await t.check(state)).toBeUndefined();

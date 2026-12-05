@@ -210,8 +210,8 @@ Daytime checks occur every 30 minutes. Idle uses the most recent saved
 activity of any category, with the next check one minute after the grace
 period if necessary. Independent checks have independent opportunity IDs.
 The same due check retains its ID during handoff retries. Daytime ends at
-midnight, and bedtime starts at 00:15 by default. A running sleep timer during
-daytime skips that check and keeps the daytime interval. When bedtime checks
+midnight, and bedtime starts at 00:15 by default. Any running or paused timer
+during daytime skips that check and keeps the daytime interval. When bedtime checks
 confirm a running sleep timer, the scheduler goes quiet until the morning
 start. Morning reads the latest saved Sleep category specifically. It sends
 at most one wake for the night,

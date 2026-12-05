@@ -122,7 +122,8 @@ export async function checkObservations(
   state.phase = phase;
   state.graceActivityEndedAt = undefined;
   const current = await readers.current();
-  const sleep = current.timers.filter((timer) => settings.sleepTypeIds.includes(timer.category.id));
+  const sleep =
+    phase === 'day' ? [] : current.timers.filter((timer) => settings.sleepTypeIds.includes(timer.category.id));
   const needsLatest =
     fresh(current, clock()) &&
     ((phase === 'day' && current.status === 'idle') || (phase === 'morning' && !sleep.length));
@@ -151,7 +152,9 @@ export async function checkObservations(
     return { at: iso(after), phase, status: current.status, outcome: 'atl_authorization_paused', nextAt: null };
   }
   if (fresh(current, after)) {
-    if (sleep.some((timer) => timer.status === 'running')) {
+    if (phase === 'day' && current.status !== 'idle') {
+      outcome = 'atl_' + current.status;
+    } else if (sleep.some((timer) => timer.status === 'running')) {
       outcome = 'sleep_running';
       if (phase === 'bedtime' && after < window.morning) {
         state.sleepNight = window.day;
@@ -164,8 +167,6 @@ export async function checkObservations(
       reason = 'bedtime_sleep_timer_missing';
     } else if (phase === 'morning' && sleep.length) {
       outcome = 'sleep_paused';
-    } else if (phase === 'day' && current.status !== 'idle') {
-      outcome = 'atl_' + current.status;
     } else if (!latest || !fresh(latest, after)) {
       outcome = 'atl_history_unknown';
     } else if (latest.status !== 'found') {
