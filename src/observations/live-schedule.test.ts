@@ -19,13 +19,32 @@ it('reloads valid settings and keeps the last valid edit through a partial save'
     fs.writeFileSync(file, '{"morningStart":"08:00","graceMinutes":20,"prompts":{"morning":"First"}}');
     const read = readObservationPreferences(file, { morningStart: '07:30', graceMinutes: 30 }, invalid);
     const first = read();
-    expect(first).toMatchObject({ morningStart: '08:00', graceMinutes: 20, prompts: { morning: 'First' } });
+    expect(first).toMatchObject({
+      morningStart: '08:00',
+      dayEnd: '00:00',
+      bedtimeStart: '00:15',
+      graceMinutes: 20,
+      prompts: { morning: 'First' },
+    });
     fs.writeFileSync(file, '{"morningStart":');
     expect(read()).toBe(first);
     expect(read()).toBe(first);
     expect(invalid).toHaveBeenCalledTimes(1);
-    fs.writeFileSync(file, '{"morningStart":"08:15","graceMinutes":10,"prompts":{"day":"Updated"}}');
-    expect(read()).toMatchObject({ morningStart: '08:15', graceMinutes: 10, prompts: { day: 'Updated' } });
+    fs.writeFileSync(
+      file,
+      '{"morningStart":"08:15","dayEnd":"22:30","bedtimeStart":"23:15","graceMinutes":10,"prompts":{"day":"Updated"}}',
+    );
+    const revised = read();
+    expect(revised).toMatchObject({
+      morningStart: '08:15',
+      dayEnd: '22:30',
+      bedtimeStart: '23:15',
+      graceMinutes: 10,
+      prompts: { day: 'Updated' },
+    });
+    fs.writeFileSync(file, '{"morningStart":"08:15","dayEnd":"00:30","bedtimeStart":"23:15"}');
+    expect(read()).toBe(revised);
+    expect(invalid).toHaveBeenCalledTimes(2);
   } finally {
     fs.rmSync(folder, { recursive: true, force: true });
   }
@@ -100,6 +119,45 @@ function timeline(initial: string, overrides = {}) {
     },
   };
 }
+
+it('uses the configured evening boundaries and keeps a bedtime confirmed before midnight across midnight', async () => {
+  const timing = { morningStart: '08:30', dayEnd: '22:30', bedtimeStart: '23:15' };
+  const t = timeline('2026-12-05T22:15:00-08:00', timing);
+  const state: LiveScheduleState = { morningComplete: '2026-12-05' };
+  t.timer('running', 'sleep');
+  expect(await t.check(state)).toMatchObject({
+    phase: 'day',
+    outcome: 'atl_running',
+    nextAt: '2026-12-06T07:15:00.000Z',
+  });
+  t.at('2026-12-05T22:30:00-08:00');
+  expect(await t.check(state)).toBeUndefined();
+  expect(t.readers.current).toHaveBeenCalledTimes(1);
+  t.at('2026-12-05T23:15:00-08:00');
+  expect(await t.check(state)).toMatchObject({ phase: 'bedtime', outcome: 'sleep_confirmed_quiet' });
+  expect(state.sleepNight).toBe('2026-12-06');
+  t.at('2026-12-06T00:01:00-08:00');
+  expect(await t.check(state)).toBeUndefined();
+  expect(t.readers.current).toHaveBeenCalledTimes(2);
+  t.at('2026-12-06T08:30:00-08:00');
+  expect(await t.check(state)).toMatchObject({ phase: 'morning', outcome: 'sleep_running' });
+});
+
+it('keeps checking in the prior daytime cycle past midnight if its cutoff is later', () => {
+  const timing = { morningStart: '08:00', dayEnd: '01:00', bedtimeStart: '01:00' };
+  const state: LiveScheduleState = { morningComplete: '2026-12-05' };
+  const phaseAt = (time: string) => liveWindow(Date.parse(time), settings.timezone, state, timing);
+  expect(phaseAt('2026-12-06T00:55:00-08:00')).toMatchObject({ phase: 'day', day: '2026-12-05' });
+  expect(phaseAt('2026-12-06T01:00:00-08:00')).toMatchObject({ phase: 'bedtime', night: '2026-12-06' });
+});
+
+it('uses the local morning time after the spring clock change', () => {
+  const timing = { morningStart: '08:00', dayEnd: '02:30', bedtimeStart: '03:00' };
+  const state: LiveScheduleState = {};
+  const night = liveWindow(Date.parse('2026-03-08T03:15:00-07:00'), settings.timezone, state, timing);
+  expect(night.bedtime).toBe(night.dayEnd);
+  expect(liveWindow(Date.parse('2026-03-08T08:00:00-07:00'), settings.timezone, state, timing).phase).toBe('morning');
+});
 
 it('rechecks one minute after any-category grace and allows independent day slots for unchanged ATL', async () => {
   const t = timeline('2026-12-03T20:00:00-08:00');

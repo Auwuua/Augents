@@ -1,5 +1,6 @@
 {
   "morningStart": "08:00",
+  "dayEnd": "00:00",
   "bedtimeStart": "00:15",
   "dayIntervalMinutes": 30,
   "morningIntervalMinutes": 15,

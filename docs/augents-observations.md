@@ -210,7 +210,7 @@ Daytime checks occur every 30 minutes. Idle uses the most recent saved
 activity of any category, with the next check one minute after the grace
 period if necessary. Independent checks have independent opportunity IDs.
 The same due check retains its ID during handoff retries. Daytime ends at
-midnight, and bedtime starts at 00:15 by default. Any running or paused timer
+midnight by default, and bedtime starts at 00:15 by default. Any running or paused timer
 during daytime skips that check and keeps the daytime interval. When bedtime checks
 confirm a running sleep timer, the scheduler goes quiet until the morning
 start. Morning reads the latest saved Sleep category specifically. It sends
@@ -225,7 +225,11 @@ with its source, status, reason, observation time, optional end time and a
 short expiry. A waking observation runs as its own turn on the original
 Codex continuation. Point `preferencesFile` to an editable JSON file in the
 deployment root, using the [preferences example](fixtures/observation-settings.example.json).
-Set `morningStart` and `bedtimeStart` in local 24-hour time. Set
+Set `morningStart`, `dayEnd` and `bedtimeStart` in local 24-hour time.
+Starting from the morning check, the daytime cutoff must occur before or
+at bedtime, which must occur before the following morning. Either evening
+boundary can be before or after midnight. The scheduler stays quiet between
+the cutoff and the first bedtime check. Set
 `dayIntervalMinutes`, `morningIntervalMinutes` and `bedtimeIntervalMinutes`
 for regular checks in each phase. A check within `graceMinutes` is rescheduled
 to the activity's grace end plus `graceRecheckDelayMinutes`.

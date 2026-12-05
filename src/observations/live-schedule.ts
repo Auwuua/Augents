@@ -11,6 +11,7 @@ export interface LiveScheduleState {
   nextAt?: number;
   sleepNight?: string;
   sleepObservedAt?: string;
+  bedtimeConfirmed?: boolean;
   morningComplete?: string;
   graceActivityEndedAt?: number;
 }
@@ -50,49 +51,70 @@ function relativeDay(date: string, delta: number) {
   return iso(Date.parse(date + 'T00:00:00Z') + delta * 1440 * MINUTE).slice(0, 10);
 }
 function local(date: string, stamp: string, zone: string) {
-  return parseZonedToUtc(date + 'T' + stamp + ':00', zone).getTime();
+  const wallTime = date + ' ' + stamp;
+  const instant = parseZonedToUtc(date + 'T' + stamp + ':00', zone).getTime();
+  const rendered = formatLocalStamp(new Date(instant), zone);
+  if (rendered === wallTime) return instant;
+  const adjusted =
+    instant + Date.parse(wallTime.replace(' ', 'T') + 'Z') - Date.parse(rendered.replace(' ', 'T') + 'Z');
+  // During a spring-forward gap, advance to the later of the two candidates.
+  return formatLocalStamp(new Date(adjusted), zone) === wallTime ? adjusted : Math.max(instant, adjusted);
 }
 
-export function liveWindow(
+type PhaseTimes = Partial<Pick<ObservationTiming, 'morningStart' | 'dayEnd' | 'bedtimeStart'>>;
+
+export function observationCycle(
   now: number,
   zone: string,
-  state: LiveScheduleState,
   {
     morningStart = defaultObservationTiming.morningStart,
+    dayEnd = defaultObservationTiming.dayEnd,
     bedtimeStart = defaultObservationTiming.bedtimeStart,
-  }: Partial<Pick<ObservationTiming, 'morningStart' | 'bedtimeStart'>> = {},
+  }: PhaseTimes = {},
 ) {
-  const day = dayAt(now, zone);
-  const tomorrow = relativeDay(day, 1);
-  const morning = local(day, morningStart, zone);
-  const bedtime = local(day, bedtimeStart, zone);
-  const midnight = local(day, '00:00', zone);
-  const tomorrowMidnight = local(tomorrow, '00:00', zone);
-  const nextDay = local(tomorrow, bedtimeStart, zone);
-  const rest = {
+  const today = dayAt(now, zone);
+  const morningToday = local(today, morningStart, zone);
+  const day = now >= morningToday ? today : relativeDay(today, -1);
+  const night = relativeDay(day, 1);
+  const morning = day === today ? morningToday : local(day, morningStart, zone);
+  const nextMorning = night === today ? morningToday : local(night, morningStart, zone);
+  const cutoff = local(dayEnd < morningStart ? night : day, dayEnd, zone);
+  const dayEndAt = Math.min(nextMorning, Math.max(morning, cutoff));
+  const bedtime = local(bedtimeStart < morningStart ? night : day, bedtimeStart, zone);
+  return {
     day,
-    midnight,
-    morning,
-    bedtime,
-    nextDay,
-    tomorrowMidnight,
+    night,
+    midnight: local(day, '00:00', zone),
+    dayEnd: dayEndAt,
+    bedtime: Math.min(nextMorning, Math.max(dayEndAt, bedtime)),
+    nextMorning,
     nightStart: local(relativeDay(day, -1), '12:00', zone),
   };
-  if (now < morning) {
-    // Earlier versions could assign a daytime timer to the following night.
-    const sleepObservedAt = Date.parse(state.sleepObservedAt ?? '');
-    const confirmedToday =
-      state.sleepNight === day && Number.isFinite(sleepObservedAt) && dayAt(sleepObservedAt, zone) === day;
-    if (confirmedToday || now < bedtime) {
-      return { ...rest, phase: 'quiet' as const, boundary: confirmedToday ? morning : bedtime };
-    }
-    return { ...rest, phase: 'bedtime' as const, boundary: morning };
+}
+
+export function observationWindow(
+  now: number,
+  cycle: ReturnType<typeof observationCycle>,
+  morningComplete: boolean,
+  sleepConfirmed: boolean,
+) {
+  if (now < cycle.dayEnd) {
+    return { ...cycle, phase: morningComplete ? ('day' as const) : ('morning' as const), boundary: cycle.dayEnd };
   }
-  return {
-    ...rest,
-    phase: state.morningComplete === day ? ('day' as const) : ('morning' as const),
-    boundary: tomorrowMidnight,
-  };
+  if (sleepConfirmed || now < cycle.bedtime) {
+    return { ...cycle, phase: 'quiet' as const, boundary: sleepConfirmed ? cycle.nextMorning : cycle.bedtime };
+  }
+  return { ...cycle, phase: 'bedtime' as const, boundary: cycle.nextMorning };
+}
+
+export function liveWindow(now: number, zone: string, state: LiveScheduleState, timing: PhaseTimes = {}) {
+  const cycle = observationCycle(now, zone, timing);
+  const observedAt = Date.parse(state.sleepObservedAt ?? '');
+  // Older checkpoints had no bedtime flag and could refer to a nap the day before.
+  const confirmed =
+    state.sleepNight === cycle.night &&
+    (state.bedtimeConfirmed || (Number.isFinite(observedAt) && dayAt(observedAt, zone) === cycle.night));
+  return observationWindow(now, cycle, state.morningComplete === cycle.day, confirmed);
 }
 
 export function observationOpportunity(phase: ObservationPhase, date: string, due: number) {
@@ -156,12 +178,13 @@ export async function checkObservations(
       outcome = 'atl_' + current.status;
     } else if (sleep.some((timer) => timer.status === 'running')) {
       outcome = 'sleep_running';
-      if (phase === 'bedtime' && after < window.morning) {
-        state.sleepNight = window.day;
+      if (phase === 'bedtime' && after < window.nextMorning) {
+        state.sleepNight = window.night;
         state.sleepObservedAt = current.observedAt!;
+        state.bedtimeConfirmed = true;
         state.phase = 'quiet';
         outcome = 'sleep_confirmed_quiet';
-        next = window.morning;
+        next = window.nextMorning;
       }
     } else if (phase === 'bedtime') {
       reason = 'bedtime_sleep_timer_missing';
@@ -233,7 +256,8 @@ export async function checkObservations(
       }
     }
   }
-  if (state.phase !== 'quiet' && next >= window.boundary) next = phase === 'bedtime' ? window.morning : window.nextDay;
+  if (state.phase !== 'quiet' && next >= window.boundary)
+    next = phase === 'bedtime' ? window.nextMorning : window.bedtime;
   state.nextAt = next;
   return { at: iso(after), phase, status: current.status, outcome, nextAt: iso(next) };
 }

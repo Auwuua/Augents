@@ -169,10 +169,14 @@ export function startObservationHost(
       async () => {
         const now = Date.now();
         const edited = readPreferences();
-        if (edited.morningStart !== preferences?.morningStart || edited.bedtimeStart !== preferences?.bedtimeStart) {
+        if (
+          edited.morningStart !== preferences?.morningStart ||
+          edited.dayEnd !== preferences?.dayEnd ||
+          edited.bedtimeStart !== preferences?.bedtimeStart
+        ) {
           const window = liveWindow(now, config.timezone, state, edited);
-          if (window.phase === 'day' && state.phase === 'day' && (state.nextAt ?? 0) >= window.boundary) {
-            state.nextAt = window.nextDay;
+          if (window.phase === state.phase && window.phase !== 'quiet' && (state.nextAt ?? 0) >= window.boundary) {
+            state.nextAt = window.phase === 'bedtime' ? window.nextMorning : window.bedtime;
           }
           checkAt = 0;
         }
@@ -184,7 +188,7 @@ export function startObservationHost(
           const window = liveWindow(now, config.timezone, state, edited);
           if (window.phase === 'day') {
             const due = state.graceActivityEndedAt + (edited.graceMinutes + edited.graceRecheckDelayMinutes) * MINUTE;
-            state.nextAt = due < window.boundary ? due : window.nextDay;
+            state.nextAt = due < window.boundary ? due : window.bedtime;
             checkAt = 0;
           }
         }
