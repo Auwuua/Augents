@@ -159,14 +159,43 @@ it('uses configured first checks, per-phase intervals, and the daytime grace rec
   expect(await t.check(state)).toMatchObject({ phase: 'day', outcome: 'wake_enqueued' });
 });
 
-it('ends day checks at midnight, holds when sleeping, and resumes one morning opportunity', async () => {
+it('skips a daytime nap while retaining normal day checks, even with an old quiet checkpoint', async () => {
+  const t = timeline('2026-12-05T11:30:00-08:00');
+  const state: LiveScheduleState = {
+    phase: 'quiet',
+    morningComplete: '2026-12-05',
+    sleepNight: '2026-12-06',
+    sleepObservedAt: '2026-12-05T19:00:00.000Z',
+    nextAt: Date.parse('2026-12-06T08:00:00-08:00'),
+  };
+  t.timer('running', 'sleep');
+  expect(await t.check(state)).toMatchObject({
+    phase: 'day',
+    outcome: 'sleep_running',
+    nextAt: '2026-12-05T20:00:00.000Z',
+  });
+  expect(t.admitted).toHaveLength(0);
+  t.at('2026-12-05T12:00:00-08:00');
+  t.timer(undefined);
+  t.interval('2026-12-05T11:00:00-08:00', '2026-12-05T11:20:00-08:00');
+  expect(await t.check(state)).toMatchObject({ phase: 'day', outcome: 'wake_enqueued' });
+  expect(liveWindow(Date.parse('2026-12-06T00:15:00-08:00'), settings.timezone, state).phase).toBe('bedtime');
+});
+
+it('waits for bedtime to confirm quiet, then resumes one morning opportunity', async () => {
   const t = timeline('2026-12-03T23:45:00-08:00');
   const state: LiveScheduleState = { morningComplete: '2026-12-03' };
   t.timer('running', 'sleep');
-  expect(await t.check(state)).toMatchObject({ outcome: 'sleep_confirmed_quiet', nextAt: '2026-12-04T15:30:00.000Z' });
-  t.at('2026-12-04T00:15:00-08:00');
-  expect(await t.check({ ...state })).toBeUndefined();
+  expect(await t.check(state)).toMatchObject({ outcome: 'sleep_running', nextAt: '2026-12-04T08:15:00.000Z' });
+  expect(state.sleepNight).toBeUndefined();
+  t.at('2026-12-04T00:00:00-08:00');
+  expect(await t.check(state)).toBeUndefined();
   expect(t.readers.current).toHaveBeenCalledTimes(1);
+  t.at('2026-12-04T00:15:00-08:00');
+  expect(await t.check(state)).toMatchObject({ outcome: 'sleep_confirmed_quiet', nextAt: '2026-12-04T15:30:00.000Z' });
+  t.at('2026-12-04T00:30:00-08:00');
+  expect(await t.check({ ...state })).toBeUndefined();
+  expect(t.readers.current).toHaveBeenCalledTimes(2);
   t.at('2026-12-04T07:30:00-08:00');
   t.timer('paused', 'sleep');
   expect(await t.check(state)).toMatchObject({ outcome: 'sleep_paused' });

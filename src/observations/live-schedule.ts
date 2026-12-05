@@ -67,27 +67,27 @@ export function liveWindow(
   const morning = local(day, morningStart, zone);
   const bedtime = local(day, bedtimeStart, zone);
   const midnight = local(day, '00:00', zone);
-  const tomorrowMorning = local(tomorrow, morningStart, zone);
   const tomorrowMidnight = local(tomorrow, '00:00', zone);
-  const nextDay = state.sleepNight === tomorrow ? tomorrowMorning : local(tomorrow, bedtimeStart, zone);
+  const nextDay = local(tomorrow, bedtimeStart, zone);
   const rest = {
     day,
-    tomorrow,
     midnight,
     morning,
     bedtime,
     nextDay,
     tomorrowMidnight,
-    tomorrowMorning,
     nightStart: local(relativeDay(day, -1), '12:00', zone),
   };
   if (now < morning) {
-    if (state.sleepNight === day || now < bedtime) {
-      return { ...rest, phase: 'quiet' as const, boundary: state.sleepNight === day ? morning : bedtime };
+    // Earlier versions could assign a daytime timer to the following night.
+    const sleepObservedAt = Date.parse(state.sleepObservedAt ?? '');
+    const confirmedToday =
+      state.sleepNight === day && Number.isFinite(sleepObservedAt) && dayAt(sleepObservedAt, zone) === day;
+    if (confirmedToday || now < bedtime) {
+      return { ...rest, phase: 'quiet' as const, boundary: confirmedToday ? morning : bedtime };
     }
     return { ...rest, phase: 'bedtime' as const, boundary: morning };
   }
-  if (state.sleepNight === tomorrow) return { ...rest, phase: 'quiet' as const, boundary: tomorrowMorning };
   return {
     ...rest,
     phase: state.morningComplete === day ? ('day' as const) : ('morning' as const),
@@ -153,12 +153,12 @@ export async function checkObservations(
   if (fresh(current, after)) {
     if (sleep.some((timer) => timer.status === 'running')) {
       outcome = 'sleep_running';
-      if (phase !== 'morning') {
-        state.sleepNight = phase === 'day' ? window.tomorrow : window.day;
+      if (phase === 'bedtime' && after < window.morning) {
+        state.sleepNight = window.day;
         state.sleepObservedAt = current.observedAt!;
         state.phase = 'quiet';
         outcome = 'sleep_confirmed_quiet';
-        next = phase === 'day' ? window.tomorrowMorning : window.morning;
+        next = window.morning;
       }
     } else if (phase === 'bedtime') {
       reason = 'bedtime_sleep_timer_missing';

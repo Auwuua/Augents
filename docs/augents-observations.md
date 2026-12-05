@@ -210,9 +210,11 @@ Daytime checks occur every 30 minutes. Idle uses the most recent saved
 activity of any category, with the next check one minute after the grace
 period if necessary. Independent checks have independent opportunity IDs.
 The same due check retains its ID during handoff retries. Daytime ends at
-midnight, and bedtime starts at 00:15. A running sleep timer confirms quiet
-until 07:30, including sleep seen before midnight. Morning reads the latest
-saved Sleep category specifically. It sends at most one wake for the night,
+midnight, and bedtime starts at 00:15 by default. A running sleep timer during
+daytime skips that check and keeps the daytime interval. When bedtime checks
+confirm a running sleep timer, the scheduler goes quiet until the morning
+start. Morning reads the latest saved Sleep category specifically. It sends
+at most one wake for the night,
 then returns to daytime. Stale and unavailable samples preserve uncertainty.
 A denied ATL credential pauses reads until host restart. The separate CLI
 above remains the offline replay entry for synthetic calendars and overrides.
