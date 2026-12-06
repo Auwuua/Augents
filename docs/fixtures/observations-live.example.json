@@ -1,8 +1,7 @@
 {
-  "timezone": "America/Los_Angeles",
   "sleepTypeIds": ["SYNTHETIC_SLEEP_CATEGORY"],
   "graceMinutes": 30,
-  "preferencesFile": "observation-settings.json",
+  "preferencesFile": "observations-settings.json",
   "target": {
     "augentId": "ag-example",
     "messagingGroupId": "mg-example",

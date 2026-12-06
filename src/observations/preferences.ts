@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import path from 'node:path';
 
 export interface ObservationTiming {
   morningStart: string;
@@ -35,13 +36,65 @@ function minutesSinceMorning(time: string, morningStart: string): number {
   return (minutes(time) - minutes(morningStart) + 1440) % 1440;
 }
 
-export function readObservationPreferences(
+function parsePreferences(raw: string, fallback: ObservationTiming): ObservationPreferences {
+  const {
+    morningStart = fallback.morningStart,
+    dayEnd = fallback.dayEnd,
+    bedtimeStart = fallback.bedtimeStart,
+    dayIntervalMinutes = fallback.dayIntervalMinutes,
+    morningIntervalMinutes = fallback.morningIntervalMinutes,
+    bedtimeIntervalMinutes = fallback.bedtimeIntervalMinutes,
+    graceMinutes = fallback.graceMinutes,
+    graceRecheckDelayMinutes = fallback.graceRecheckDelayMinutes,
+    prompts,
+  } = JSON.parse(raw);
+  if (
+    !localTime(morningStart) ||
+    !localTime(dayEnd) ||
+    !localTime(bedtimeStart) ||
+    dayEnd === morningStart ||
+    minutesSinceMorning(dayEnd, morningStart) > minutesSinceMorning(bedtimeStart, morningStart) ||
+    [dayIntervalMinutes, morningIntervalMinutes, bedtimeIntervalMinutes].some(
+      (minutes) => !Number.isFinite(minutes) || minutes <= 0,
+    ) ||
+    !Number.isFinite(graceMinutes) ||
+    graceMinutes < 0 ||
+    !Number.isFinite(graceRecheckDelayMinutes) ||
+    graceRecheckDelayMinutes < 0 ||
+    (prompts !== undefined &&
+      (!prompts ||
+        typeof prompts !== 'object' ||
+        Array.isArray(prompts) ||
+        Object.entries(prompts).some(
+          ([phase, value]) =>
+            (phase !== 'day' && phase !== 'morning' && phase !== 'bedtime') ||
+            typeof value !== 'string' ||
+            !value.trim() ||
+            value.length > 2000,
+        )))
+  ) {
+    throw new Error('Invalid Observations preferences');
+  }
+  return {
+    morningStart,
+    dayEnd,
+    bedtimeStart,
+    dayIntervalMinutes,
+    morningIntervalMinutes,
+    bedtimeIntervalMinutes,
+    graceMinutes,
+    graceRecheckDelayMinutes,
+    prompts,
+  };
+}
+
+function watchSettings<T>(
   file: string | undefined,
-  defaults: Partial<ObservationTiming>,
-  onInvalid: () => void,
-): () => ObservationPreferences {
-  const fallback = { ...defaultObservationTiming, ...defaults };
-  let current: ObservationPreferences = fallback;
+  initial: T,
+  parse: (raw: string) => T,
+  onInvalid: (error: unknown) => void,
+): () => T {
+  let current = initial;
   let previous: string | undefined;
   let reported = false;
   return () => {
@@ -50,60 +103,78 @@ export function readObservationPreferences(
       const raw = fs.readFileSync(file, 'utf8');
       if (raw === previous) return current;
       previous = raw;
-      const {
-        morningStart = fallback.morningStart,
-        dayEnd = fallback.dayEnd,
-        bedtimeStart = fallback.bedtimeStart,
-        dayIntervalMinutes = fallback.dayIntervalMinutes,
-        morningIntervalMinutes = fallback.morningIntervalMinutes,
-        bedtimeIntervalMinutes = fallback.bedtimeIntervalMinutes,
-        graceMinutes = fallback.graceMinutes,
-        graceRecheckDelayMinutes = fallback.graceRecheckDelayMinutes,
-        prompts,
-      } = JSON.parse(raw);
-      if (
-        !localTime(morningStart) ||
-        !localTime(dayEnd) ||
-        !localTime(bedtimeStart) ||
-        dayEnd === morningStart ||
-        minutesSinceMorning(dayEnd, morningStart) > minutesSinceMorning(bedtimeStart, morningStart) ||
-        [dayIntervalMinutes, morningIntervalMinutes, bedtimeIntervalMinutes].some(
-          (minutes) => !Number.isFinite(minutes) || minutes <= 0,
-        ) ||
-        !Number.isFinite(graceMinutes) ||
-        graceMinutes < 0 ||
-        !Number.isFinite(graceRecheckDelayMinutes) ||
-        graceRecheckDelayMinutes < 0 ||
-        (prompts !== undefined &&
-          (!prompts ||
-            typeof prompts !== 'object' ||
-            Array.isArray(prompts) ||
-            Object.entries(prompts).some(
-              ([phase, value]) =>
-                (phase !== 'day' && phase !== 'morning' && phase !== 'bedtime') ||
-                typeof value !== 'string' ||
-                !value.trim() ||
-                value.length > 2000,
-            )))
-      ) {
-        throw new Error('Invalid Observations preferences');
-      }
-      current = {
-        morningStart,
-        dayEnd,
-        bedtimeStart,
-        dayIntervalMinutes,
-        morningIntervalMinutes,
-        bedtimeIntervalMinutes,
-        graceMinutes,
-        graceRecheckDelayMinutes,
-        prompts,
-      };
+      current = parse(raw);
       reported = false;
-    } catch {
-      if (!reported) onInvalid();
+    } catch (error) {
+      if (!reported) onInvalid(error);
       reported = true;
     }
     return current;
   };
+}
+
+export function readObservationPreferences(
+  file: string | undefined,
+  defaults: Partial<ObservationTiming>,
+  onInvalid: () => void,
+): () => ObservationPreferences {
+  const fallback = { ...defaultObservationTiming, ...defaults };
+  return watchSettings(file, fallback, (raw) => parsePreferences(raw, fallback), onInvalid);
+}
+
+function isIanaTimezone(timezone: string): boolean {
+  if (/^[+-]/.test(timezone)) return false;
+  try {
+    Intl.DateTimeFormat('en', { timeZone: timezone });
+    return true;
+  } catch (error) {
+    if (error instanceof RangeError) return false;
+    throw error;
+  }
+}
+
+export interface ObservationSettings extends ObservationPreferences {
+  timezone: string;
+}
+
+export const observationsSettingsName = 'observations-settings.json';
+const legacySettingsName = 'observation-settings.json';
+
+export function loadObservationSettings(
+  deployment: string,
+  options: { preferencesFile?: string; legacyTimezone?: unknown; graceMinutes?: number } = {},
+  onInvalid: (error: unknown) => void = () => {},
+): () => ObservationSettings {
+  const referenced = path.resolve(deployment, options.preferencesFile ?? legacySettingsName);
+  const directory = path.dirname(referenced);
+  const file = path.join(directory, observationsSettingsName);
+  const legacy = referenced === file ? path.join(directory, legacySettingsName) : referenced;
+  const fallback = {
+    ...defaultObservationTiming,
+    graceMinutes: options.graceMinutes ?? defaultObservationTiming.graceMinutes,
+  };
+  const parse = (raw: string): ObservationSettings => {
+    const { timezone } = JSON.parse(raw);
+    if (typeof timezone !== 'string' || !isIanaTimezone(timezone)) {
+      throw new Error('Observations settings require an explicit IANA timezone in ' + file);
+    }
+    return { ...parsePreferences(raw, fallback), timezone };
+  };
+
+  if (!fs.existsSync(file)) {
+    if (!fs.existsSync(legacy)) throw new Error('Missing Observations settings file: ' + file);
+    const old = JSON.parse(fs.readFileSync(legacy, 'utf8'));
+    const migrated =
+      JSON.stringify(
+        {
+          ...old,
+          timezone: old.timezone === undefined ? options.legacyTimezone : old.timezone,
+        },
+        null,
+        2,
+      ) + '\n';
+    parse(migrated);
+    fs.writeFileSync(file, migrated, { flag: 'wx', mode: 0o600 });
+  }
+  return watchSettings(file, parse(fs.readFileSync(file, 'utf8')), parse, onInvalid);
 }

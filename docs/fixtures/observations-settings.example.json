@@ -1,4 +1,5 @@
 {
+  "timezone": "America/Los_Angeles",
   "morningStart": "08:00",
   "dayEnd": "00:00",
   "bedtimeStart": "00:15",

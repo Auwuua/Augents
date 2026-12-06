@@ -108,6 +108,11 @@ export function morningObservation(id: string) {
   return opportunityFromId(id)?.startsWith('morning-') === true;
 }
 
+export function observationContactPrompt(row: MailboxEvent): string | undefined {
+  const contact = JSON.parse(row.content).contact;
+  return contact === undefined ? undefined : JSON.stringify(contact);
+}
+
 export function observationInstructions(row: MailboxEvent, policy?: string) {
   const morning = morningObservation(row.id);
   const custom = JSON.parse(row.content).reminderPrompt as string | undefined;
@@ -118,13 +123,7 @@ export function observationInstructions(row: MailboxEvent, policy?: string) {
       : policy?.trim() || DEFAULT_POLICY);
   return (
     instruction +
-    '\n' +
-    'Apply this only to the current trusted Host webhook with source "augents-observations" and event "contact". ' +
-    'Return only JSON, using no tools or recipient markup. To send, return {"action":"send","text":"brief message"}. ' +
-    (morning
-      ? 'For this morning greeting, always choose send. '
-      : 'If you decide to skip based on the conversation, return {"action":"skip"}. ') +
-    'Never infer distraction, treat a timer end as the exact wake-up time, or expose the raw record. ' +
-    'Only act on a contact event in the current input. Earlier events are context. When asked later, distinguish the observation time and saved activity end from newer evidence.'
+    '\nReturn only {"action":"send","text":"brief message"}' +
+    (morning ? ' for this morning greeting.' : ' to send, or {"action":"skip"} to skip.')
   );
 }

@@ -223,8 +223,15 @@ The Host stores the schedule checkpoint and admission, delivery, and skip
 receipts in private `data/observations.sqlite`. It enqueues an observation
 with its source, status, reason, observation time, optional end time and a
 short expiry. A waking observation runs as its own turn on the original
-Codex continuation. Point `preferencesFile` to an editable JSON file in the
-deployment root, using the [preferences example](fixtures/observation-settings.example.json).
+Codex continuation. Save [the settings example](fixtures/observations-settings.example.json)
+as `observations-settings.json` in the deployment root. Set an explicit IANA
+`timezone` in that file. The opt-in Host validates settings at startup.
+The existing `preferencesFile` option can point to a separate settings
+directory. If that directory has a legacy settings file, the Host copies
+its values into the new filename and uses the explicit legacy deployment
+timezone when the old file did not provide one. Keep the old file for rollback.
+Installers and launch services start the regular Host with its deployment
+root. No settings filename needs to be embedded in the service definition.
 Set `morningStart`, `dayEnd` and `bedtimeStart` in local 24-hour time.
 Starting from the morning check, the daytime cutoff must occur before or
 at bedtime, which must occur before the following morning. Either evening
@@ -264,3 +271,81 @@ This local integration uses the SQLite Host and runner mailboxes and existing
 Slack wiring. Restarting the Host during an uncertain external send preserves
 the at-most-one attempt boundary. A send whose acknowledgement was lost is
 not reported as delivered.
+
+## Planned model-facing contact contract
+
+The Host projects this contract for new observations at the original DM
+handoff. A row already queued by an older Host can finish using its previous
+format and expiry. In project discussion,
+“ob module” refers to Augents Observations, and “管家 Lizz” refers to the existing
+Assistant Augent. The deployed Augent identity and Slack route retain their
+existing values.
+
+The target deployment settings file is `observations-settings.json`. Its
+manually configured IANA `timezone` provides the time zone for scheduling and
+message formatting. Migrate `observation-settings.json` while preserving existing
+values and updating the loader, examples, installation and LaunchAgent references.
+Carry the previously explicit deployment time zone into the settings file if it
+was stored separately. Resolve a missing or invalid zone explicitly. Use the
+configured zone for conversion, including offset transitions.
+
+The model receives exactly the six envelope fields in this example. The Host owns
+`eventID` (formerly `opportunityId`), `expiresAt` and the next scan time. Keep
+absolute times internally for scheduling, deduplication and expiry checks.
+Keep the configured stage-specific prompt and the small send/skip reply
+protocol outside the JSON data.
+
+```json
+{
+  "source": "augents-observations",
+  "event": "contact",
+  "eventType": "daytimeCheckIn",
+  "eventTime": "2026-12-07T13:20:02",
+  "timezone": "America/Los_Angeles",
+  "payload": {
+    "aTimeLogger": {
+      "status": "idle",
+      "checkedAt": "12-07 13:20",
+      "lastActivityEndedAt": "12-07 12:52"
+    },
+    "appleCalendar": {
+      "status": "busy",
+      "currentBusyEvents": [
+        { "title": "项目例会", "startsAt": "12-07 13:00", "endsAt": "12-07 13:30" }
+      ]
+    }
+  }
+}
+```
+
+`eventTime` is the actual ob wake submission time rendered as local
+`YYYY-MM-DDTHH:mm:ss` with a separate `timezone`. Other event fields containing
+time use `MM-DD HH:mm`. All-day entries use local date-only values (`MM-DD`
+is sufficient), with an exclusive end date. Use the complete source timestamps
+for decisions, including during the repeated hour at the end of daylight
+saving time.
+
+| `eventType` | `payload.aTimeLogger` in addition to `status` and `checkedAt` | `payload.appleCalendar` |
+| --- | --- | --- |
+| `morningGreeting` | `lastSleepEndedAt` when available | `status` and `today` from the selected calendars. A successful empty agenda is `{"status":"notBusy","today":[]}`. An unreadable source is `{"status":"unavailable"}`. |
+| `daytimeCheckIn` | `lastActivityEndedAt` when available | `status`, `currentBusyEvents` when busy, and `nextEvent` when a relevant event begins in the next 60 minutes. |
+| `bedtimeCheckIn` | Current status and query time only | All payload fields are ATL fields in this phase. |
+
+`aTimeLogger.status` is `running`, `paused` or `idle`. `checkedAt` is the ATL
+query time. An optional history end field describes a saved ATL interval.
+Omit it when there is no qualifying record. Use the saved end time as evidence
+of the recorded interval, and keep wake-up and sync time separate.
+
+`appleCalendar.status` is `busy`, `notBusy` or `unavailable`. `busy` describes
+an ongoing timed event explicitly marked busy in a selected calendar. All-day,
+tentative and unmarked events are outside the busy rule. `notBusy` describes
+the selected calendars' schedule. Project only start and end values and short
+titles approved for sharing. Locations, links, attendees and notes stay in
+the calendar. Morning uses `today` as the agenda. Daytime uses the current
+busy list and the next relevant event. Until Calendar is connected, fixtures
+or an `unavailable` result provide the interface for daytime and morning.
+
+Query Calendar after ATL identifies a daytime candidate, or while admitting
+an actual morning wake. A busy or unavailable result reaches the model as
+context with the existing eligible wake. Preserve ATL scheduling, grace,
+morning eligibility and Codex quota protection at the existing Host boundary.

@@ -2,12 +2,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { readEnvFile } from '../../env.js';
-import type { LiveScheduleSettings } from '../../observations/live-schedule.js';
+import { loadObservationSettings, type ObservationSettings } from '../../observations/preferences.js';
 import { slackWebhook } from '../../observations/status.js';
 import { getDeploymentRoot } from '../../paths.js';
-import { isValidTimezone } from '../../timezone.js';
+import { log } from '../../log.js';
 
-export interface ObservationsConfig extends LiveScheduleSettings {
+export interface ObservationsConfig {
+  sleepTypeIds: readonly string[];
+  readSettings: () => ObservationSettings;
   target: {
     augentId: string;
     messagingGroupId: string;
@@ -19,7 +21,6 @@ export interface ObservationsConfig extends LiveScheduleSettings {
   quota?: { minimumRemainingPercent: number; proxyHost?: string };
   leanCodex?: boolean;
   reminderPolicy?: string;
-  preferencesFile?: string;
   slack?: { webhook: URL; labelsFile?: string };
 }
 let loaded: ObservationsConfig | null | undefined;
@@ -44,8 +45,6 @@ export function observationsConfig(): ObservationsConfig | null {
     ].some((value) => typeof value !== 'string' || !value.trim()) ||
     !target.ownerUserId.startsWith('slack:') ||
     !/^slack:D[A-Z0-9]+$/.test(target.platformId) ||
-    typeof timezone !== 'string' ||
-    !isValidTimezone(timezone) ||
     !Array.isArray(sleepTypeIds) ||
     !sleepTypeIds.length ||
     sleepTypeIds.some((id) => typeof id !== 'string' || !id.trim()) ||
@@ -72,13 +71,13 @@ export function observationsConfig(): ObservationsConfig | null {
   const labelsFile = typeof raw.slackLabelsFile === 'string' && path.resolve(root, raw.slackLabelsFile);
   loaded = {
     target,
-    timezone,
     sleepTypeIds,
-    graceMinutes,
+    readSettings: loadObservationSettings(root, { preferencesFile, legacyTimezone: timezone, graceMinutes }, () =>
+      log.warn('Invalid observations-settings.json; using last valid settings'),
+    ),
     quota,
     leanCodex,
     reminderPolicy,
-    preferencesFile: preferencesFile && path.resolve(root, preferencesFile),
     ...(webhook && { slack: { webhook: slackWebhook(webhook), ...(labelsFile && { labelsFile }) } }),
   };
   return loaded;

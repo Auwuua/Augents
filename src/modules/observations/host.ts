@@ -22,7 +22,7 @@ import {
 } from '../../observations/event.js';
 import { createDeploymentATLProvider } from '../../observations/index.js';
 import { checkObservations, liveWindow, MINUTE } from '../../observations/live-schedule.js';
-import { readObservationPreferences, type ObservationPreferences } from '../../observations/preferences.js';
+import { observationContact } from '../../observations/contact.js';
 import { codexQuotaDecision, quotaNotice } from '../../observations/quota.js';
 import { createStatusFormatter, type StatusLabels } from '../../observations/status.js';
 import { requestWake } from '../../request-wake.js';
@@ -109,18 +109,22 @@ export function startObservationHost(
   fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
   const store = openObservationStore(path.join(DATA_DIR, 'observations.sqlite'));
   const state = store.readSchedule();
-  const readPreferences = readObservationPreferences(
-    config.preferencesFile,
-    { graceMinutes: config.graceMinutes ?? 30 },
-    () => log.warn('Invalid Observations preferences'),
-  );
-  let preferences: ObservationPreferences | undefined;
-  const provider = createDeploymentATLProvider(undefined, { timezone: config.timezone, freshnessMs: 0 });
-  const sleepProvider = createDeploymentATLProvider(undefined, {
-    timezone: config.timezone,
-    freshnessMs: 0,
-    historyTypeIds: config.sleepTypeIds,
-  });
+  let preferences = config.readSettings();
+  function atlReaders(timezone: string) {
+    const provider = createDeploymentATLProvider(undefined, { timezone, freshnessMs: 0 });
+    const sleepProvider = createDeploymentATLProvider(undefined, {
+      timezone,
+      freshnessMs: 0,
+      historyTypeIds: config.sleepTypeIds,
+    });
+    return {
+      current: provider.getATLCurrentState,
+      latest: provider.getATLLatestActivity,
+      latestSleep: sleepProvider.getATLLatestActivity,
+    };
+  }
+  let readers = atlReaders(preferences.timezone);
+  let settingsChecked = false;
   const readQuota = async () => {
     if (!config.quota) return { status: 'available' as const };
     const gateway = getGatewayProvider();
@@ -168,24 +172,29 @@ export function startObservationHost(
       'schedule',
       async () => {
         const now = Date.now();
-        const edited = readPreferences();
+        const edited = config.readSettings();
+        const zoneChanged = edited.timezone !== preferences.timezone;
+        if (zoneChanged) readers = atlReaders(edited.timezone);
         if (
-          edited.morningStart !== preferences?.morningStart ||
-          edited.dayEnd !== preferences?.dayEnd ||
-          edited.bedtimeStart !== preferences?.bedtimeStart
+          !settingsChecked ||
+          zoneChanged ||
+          edited.morningStart !== preferences.morningStart ||
+          edited.dayEnd !== preferences.dayEnd ||
+          edited.bedtimeStart !== preferences.bedtimeStart
         ) {
-          const window = liveWindow(now, config.timezone, state, edited);
+          const window = liveWindow(now, edited.timezone, state, edited);
           if (window.phase === state.phase && window.phase !== 'quiet' && (state.nextAt ?? 0) >= window.boundary) {
             state.nextAt = window.phase === 'bedtime' ? window.nextMorning : window.bedtime;
           }
           checkAt = 0;
         }
         if (
-          (edited.graceMinutes !== preferences?.graceMinutes ||
-            edited.graceRecheckDelayMinutes !== preferences?.graceRecheckDelayMinutes) &&
+          (!settingsChecked ||
+            edited.graceMinutes !== preferences.graceMinutes ||
+            edited.graceRecheckDelayMinutes !== preferences.graceRecheckDelayMinutes) &&
           state.graceActivityEndedAt !== undefined
         ) {
-          const window = liveWindow(now, config.timezone, state, edited);
+          const window = liveWindow(now, edited.timezone, state, edited);
           if (window.phase === 'day') {
             const due = state.graceActivityEndedAt + (edited.graceMinutes + edited.graceRecheckDelayMinutes) * MINUTE;
             state.nextAt = due < window.boundary ? due : window.bedtime;
@@ -193,15 +202,12 @@ export function startObservationHost(
           }
         }
         preferences = edited;
+        settingsChecked = true;
         if (now < checkAt) return;
         const result = await checkObservations(
-          { ...config, ...preferences },
+          { ...edited, sleepTypeIds: config.sleepTypeIds },
           state,
-          {
-            current: provider.getATLCurrentState,
-            latest: provider.getATLLatestActivity,
-            latestSleep: sleepProvider.getATLLatestActivity,
-          },
+          readers,
           async (event) => {
             const reminderPrompt = edited.prompts?.[event.phase];
             const quota = await readQuota();
@@ -219,6 +225,7 @@ export function startObservationHost(
             const id = observationId(event.opportunityId);
             if (!inboundHas(address.session, id)) {
               store.reserve(event, address.session.id);
+              const submittedAt = Date.now();
               await writeSessionMessage(target.augentId, address.session.id, {
                 id,
                 kind: 'webhook',
@@ -229,6 +236,8 @@ export function startObservationHost(
                   source: 'augents-observations',
                   event: 'contact',
                   payload: event,
+                  submittedAt: new Date(submittedAt).toISOString(),
+                  contact: observationContact(event, submittedAt, edited.timezone),
                   reminderPrompt,
                 }),
               });
@@ -252,7 +261,7 @@ export function startObservationHost(
       address.group.platform_id,
       null,
       'chat',
-      JSON.stringify({ text: quotaNotice(reset, config.timezone) }),
+      JSON.stringify({ text: quotaNotice(reset, preferences.timezone) }),
       undefined,
       address.instance,
     );
@@ -298,7 +307,6 @@ export function startObservationHost(
 
   if (config.slack) {
     const { webhook, labelsFile } = config.slack;
-    const format = createStatusFormatter(config.timezone);
     store.initializeStatusCursor();
     timers.push(
       interval(
@@ -316,7 +324,7 @@ export function startObservationHost(
               /* A partial edit uses the defaults. */
             }
           }
-          const text = format(row.entry, labels);
+          const text = createStatusFormatter(preferences.timezone)(row.entry, labels);
           store.markStatus(row.id);
           const response = await fetch(webhook, {
             method: 'POST',

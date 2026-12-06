@@ -31,6 +31,17 @@ test('an observation uses the existing continuation and one raw reply to the tru
     status: 'idle',
   };
   const id = observationId(packet.opportunityId);
+  const contact = {
+    source: 'augents-observations',
+    event: 'contact',
+    eventType: 'morningGreeting',
+    eventTime: '2026-12-04T08:30:00',
+    timezone: 'America/Los_Angeles',
+    payload: {
+      aTimeLogger: { status: 'idle', checkedAt: '12-04 08:29', lastSleepEndedAt: '12-04 08:14' },
+      appleCalendar: { status: 'unavailable' },
+    },
+  };
   pending.run(
     id,
     'webhook',
@@ -39,6 +50,7 @@ test('an observation uses the existing continuation and one raw reply to the tru
       source: 'augents-observations',
       event: 'contact',
       payload: packet,
+      contact,
       reminderPrompt: 'Synthetic morning wording',
     }),
   );
@@ -72,11 +84,10 @@ test('an observation uses the existing continuation and one raw reply to the tru
   expect(calls).toHaveLength(3);
   expect(calls[0]?.prompt).toContain('Earlier chat.');
   expect(calls[1]?.continuation).toBe('original-codex-thread');
-  expect(calls[1]?.prompt).toContain('source="augents-observations"');
-  expect(calls[1]?.prompt).toContain(packet.endedAt!);
+  expect(JSON.parse(calls[1]!.prompt)).toEqual(contact);
   expect(calls[1]?.prompt).not.toContain('What was the observation?');
   expect(calls[1]?.systemContext?.instructions).toContain('Synthetic morning wording');
-  expect(calls[1]?.systemContext?.instructions).toContain('always choose send');
+  expect(calls[1]?.systemContext?.instructions).toContain('for this morning greeting');
   expect(calls[1]?.prompt).not.toContain('Synthetic morning wording');
   expect(calls[1]?.systemContext?.instructions).not.toContain('To skip');
   expect(calls[2]?.continuation).toBe('original-codex-thread');
@@ -104,40 +115,60 @@ test('consecutive reminders can each be skipped based on the original conversati
     iso(now - 2000),
     JSON.stringify({ sender: 'owner', text: '接下来一小时不用提醒。' }),
   );
-  const event = (seq: number) => {
-    const opportunityId = 'day-' + (now - seq);
+  const contacts: object[] = [];
+  const event = (seq: number, phase = 'day') => {
+    const opportunityId = phase + '-' + (now - seq);
     const id = observationId(opportunityId);
+    const bedtime = phase === 'bedtime';
     const payload = {
       opportunityId,
-      phase: 'day',
+      phase,
       source: 'atimelogger-cloud',
-      reason: 'activity_grace_elapsed',
+      reason: bedtime ? 'bedtime_sleep_timer_missing' : 'activity_grace_elapsed',
       observedAt: iso(now - 1000),
       expiresAt: iso(now + 150_000),
-      endedAt: iso(now - 3600_000),
+      ...(!bedtime && { endedAt: iso(now - 3600_000) }),
       status: seq === 4 ? 'paused' : 'idle',
     };
+    const contact = {
+      source: 'augents-observations',
+      event: 'contact',
+      eventType: bedtime ? 'bedtimeCheckIn' : 'daytimeCheckIn',
+      eventTime: '2026-12-04T15:30:00',
+      timezone: 'America/Los_Angeles',
+      payload: {
+        aTimeLogger: {
+          status: payload.status,
+          checkedAt: '12-04 15:29',
+          ...(!bedtime && { lastActivityEndedAt: '12-04 14:29' }),
+        },
+        ...(!bedtime && { appleCalendar: { status: 'unavailable' } }),
+      },
+    };
+    contacts.push(contact);
     inbound.run(
       id,
       seq,
       'webhook',
       payload.observedAt,
-      JSON.stringify({ source: 'augents-observations', event: 'contact', payload }),
+      JSON.stringify({ source: 'augents-observations', event: 'contact', payload, contact }),
     );
     return id;
   };
   const first = event(4);
   const next = event(6);
+  const night = event(8, 'bedtime');
   const skip = { action: 'skip' };
   const controller = new AbortController();
   let calls = 0;
   const provider = {
-    query() {
+    query(input: QueryInput) {
       const index = ++calls;
+      if (index > 1) expect(JSON.parse(input.prompt)).toEqual(contacts[index - 2]);
       async function* events(): AsyncGenerator<ProviderEvent> {
         yield { type: 'init', continuation: 'same-thread' };
         yield { type: 'result', text: index === 1 ? '' : JSON.stringify(skip) };
-        if (index === 3) controller.abort();
+        if (index === 4) controller.abort();
       }
       return { events: events(), end() {}, abort() {}, push() {} };
     },
@@ -153,6 +184,11 @@ test('consecutive reminders can each be skipped based on the original conversati
       kind: 'system',
       in_reply_to: next,
       content: JSON.stringify({ action: 'augents_observation_skip', observationId: next }),
+    },
+    {
+      kind: 'system',
+      in_reply_to: night,
+      content: JSON.stringify({ action: 'augents_observation_skip', observationId: night }),
     },
   ]);
 });

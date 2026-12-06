@@ -66,6 +66,7 @@ vi.mock('../../session-manager.js', () => ({ sessionDir: () => tests.root, write
 
 import { startObservationHost } from './host.js';
 import { openObservationStore } from './store.js';
+import { loadObservationSettings } from '../../observations/preferences.js';
 
 it('uses the original DM and restores a protected private message only after a fresh quota read', async () => {
   vi.useFakeTimers();
@@ -87,7 +88,7 @@ it('uses the original DM and restores a protected private message only after a f
     source: 'atimelogger-cloud',
     status: 'idle',
     availability: 'available',
-    observedAt: fetchTime(),
+    observedAt: new Date(Date.now() - 15_000).toISOString(),
     timers: [],
   }));
   tests.latest.mockImplementation(async () => ({
@@ -109,14 +110,13 @@ it('uses the original DM and restores a protected private message only after a f
     resetsAt: used ? reset : Date.now() + 3600_000,
   }));
   const deliver = vi.fn(async () => 'offline-dm-receipt');
-  const preferencesFile = path.join(tests.root, 'observation-settings.json');
-  fs.writeFileSync(preferencesFile, '{"prompts":{"day":"Synthetic daytime wording"}}');
+  const preferencesFile = path.join(tests.root, 'observations-settings.json');
+  fs.writeFileSync(preferencesFile, '{"timezone":"America/Los_Angeles","prompts":{"day":"Synthetic daytime wording"}}');
   const runtime = startObservationHost(
     {
       target,
-      timezone: 'America/Los_Angeles',
       sleepTypeIds: ['sleep'],
-      preferencesFile,
+      readSettings: loadObservationSettings(tests.root),
       quota: { minimumRemainingPercent: 2 },
     },
     { deliver },
@@ -130,6 +130,18 @@ it('uses the original DM and restores a protected private message only after a f
     expect(tests.wake).toHaveBeenCalledWith(session, 'inbound-message');
     const contact = JSON.parse(message.content);
     expect(contact.reminderPrompt).toBe('Synthetic daytime wording');
+    expect(contact.submittedAt).toBe('2026-12-04T04:00:01.000Z');
+    expect(contact.contact).toEqual({
+      source: 'augents-observations',
+      event: 'contact',
+      eventType: 'daytimeCheckIn',
+      eventTime: '2026-12-03T20:00:01',
+      timezone: 'America/Los_Angeles',
+      payload: {
+        aTimeLogger: { status: 'idle', checkedAt: '12-03 19:59', lastActivityEndedAt: '12-03 19:00' },
+        appleCalendar: { status: 'unavailable' },
+      },
+    });
     const id = contact.payload.opportunityId;
     const reply = { kind: 'chat', platformId: 'slack:DTEST', channelType: 'slack', threadId: null };
     const text = { observationDecision: 'send', text: 'Synthetic greeting' };

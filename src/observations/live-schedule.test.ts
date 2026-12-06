@@ -7,9 +7,42 @@ import { checkObservations, liveWindow, type LiveScheduleState } from './live-sc
 import { validObservation, type ObservationEvent } from './event.js';
 import { createStatusFormatter } from './status.js';
 import { codexQuotaDecision } from './quota.js';
-import { readObservationPreferences } from './preferences.js';
+import { loadObservationSettings, readObservationPreferences } from './preferences.js';
 
 const settings = { timezone: 'America/Los_Angeles', sleepTypeIds: ['sleep'] };
+
+it('migrates an explicitly selected timezone and preferences while validating the new file', () => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'observations-migration-'));
+  const file = path.join(folder, 'observations-settings.json');
+  const legacy = path.join(folder, 'observation-settings.json');
+  const invalid = vi.fn();
+  const previous =
+    '{"morningStart":"08:30","dayEnd":"22:00","bedtimeStart":"22:45","graceRecheckDelayMinutes":5,"prompts":{"day":"Keep the wording"}}';
+  try {
+    expect(() => loadObservationSettings(folder)).toThrow('Missing Observations settings file');
+    fs.writeFileSync(legacy, previous);
+    expect(() => loadObservationSettings(folder)).toThrow('explicit IANA timezone');
+    const read = loadObservationSettings(folder, { legacyTimezone: 'America/Los_Angeles' }, invalid);
+    expect(read()).toMatchObject({
+      timezone: 'America/Los_Angeles',
+      morningStart: '08:30',
+      dayEnd: '22:00',
+      bedtimeStart: '22:45',
+      graceRecheckDelayMinutes: 5,
+      prompts: { day: 'Keep the wording' },
+    });
+    expect(fs.readFileSync(legacy, 'utf8')).toBe(previous);
+    const migrated = fs.readFileSync(file, 'utf8');
+    fs.writeFileSync(file, migrated.replace('America/Los_Angeles', '+08:00'));
+    expect(read().timezone).toBe('America/Los_Angeles');
+    expect(invalid).toHaveBeenCalledOnce();
+    expect(() => loadObservationSettings(folder, { legacyTimezone: 'UTC' })).toThrow('explicit IANA timezone');
+    fs.writeFileSync(file, migrated.replace('America/Los_Angeles', 'Asia/Tokyo'));
+    expect(read().timezone).toBe('Asia/Tokyo');
+  } finally {
+    fs.rmSync(folder, { recursive: true, force: true });
+  }
+});
 
 it('reloads valid settings and keeps the last valid edit through a partial save', () => {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'observations-settings-'));
