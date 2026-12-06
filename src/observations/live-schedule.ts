@@ -1,4 +1,4 @@
-import { formatLocalStamp, parseZonedToUtc } from '../timezone.js';
+import { formatLocalStamp, localClockMillis as local } from '../timezone.js';
 import type { ATLCurrentState, ATLLatestActivity } from './atl.js';
 import { mayRemindDuringDay, type ObservationEvent, type ObservationPhase } from './event.js';
 import { defaultObservationTiming, type ObservationTiming } from './preferences.js';
@@ -49,16 +49,6 @@ function dayAt(now: number, zone: string) {
 }
 function relativeDay(date: string, delta: number) {
   return iso(Date.parse(date + 'T00:00:00Z') + delta * 1440 * MINUTE).slice(0, 10);
-}
-function local(date: string, stamp: string, zone: string) {
-  const wallTime = date + ' ' + stamp;
-  const instant = parseZonedToUtc(date + 'T' + stamp + ':00', zone).getTime();
-  const rendered = formatLocalStamp(new Date(instant), zone);
-  if (rendered === wallTime) return instant;
-  const adjusted =
-    instant + Date.parse(wallTime.replace(' ', 'T') + 'Z') - Date.parse(rendered.replace(' ', 'T') + 'Z');
-  // During a spring-forward gap, advance to the later of the two candidates.
-  return formatLocalStamp(new Date(adjusted), zone) === wallTime ? adjusted : Math.max(instant, adjusted);
 }
 
 type PhaseTimes = Partial<Pick<ObservationTiming, 'morningStart' | 'dayEnd' | 'bedtimeStart'>>;

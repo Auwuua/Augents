@@ -1,4 +1,5 @@
 import type { ObservationEvent } from './event.js';
+import type { AppleCalendarContact } from './calendar.js';
 
 const eventTypes = {
   morning: 'morningGreeting',
@@ -30,7 +31,12 @@ export function shortContactTime(time: number | string, timezone: string): strin
   return localContactTime(time, timezone).slice(5, 16).replace('T', ' ');
 }
 
-export function observationContact(event: ObservationEvent, submittedAt: number, timezone: string) {
+export function observationContact(
+  event: ObservationEvent,
+  submittedAt: number,
+  timezone: string,
+  calendar?: AppleCalendarContact,
+) {
   const ended = event.endedAt && shortContactTime(event.endedAt, timezone);
   return {
     source: 'augents-observations',
@@ -45,7 +51,7 @@ export function observationContact(event: ObservationEvent, submittedAt: number,
         ...(ended && event.phase === 'day' && { lastActivityEndedAt: ended }),
         ...(ended && event.phase === 'morning' && { lastSleepEndedAt: ended }),
       },
-      ...(event.phase !== 'bedtime' && { appleCalendar: { status: 'unavailable' } }),
+      ...(event.phase !== 'bedtime' && { appleCalendar: calendar ?? { status: 'unavailable' } }),
     },
   };
 }

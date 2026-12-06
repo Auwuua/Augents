@@ -349,3 +349,25 @@ Query Calendar after ATL identifies a daytime candidate, or while admitting
 an actual morning wake. A busy or unavailable result reaches the model as
 context with the existing eligible wake. Preserve ATL scheduling, grace,
 morning eligibility and Codex quota protection at the existing Host boundary.
+
+### Calendar reader and fixture
+
+The injected `ICloudCalendarReader` reads selected iCloud calendars for a
+bounded half-open range. Timed inputs carry absolute timestamps. All-day
+inputs carry source-local date strings with an exclusive end. An event can
+include an optional `sharedTitle` supplied by the authorized reader. The
+model's `startsAt` and `endsAt` are short local times for timed events and
+`MM-DD` dates for all-day entries. Date-only `endsAt` remains exclusive.
+Daytime picks the first future timed event up to and including 60 minutes
+from the read. A timed event contributes to busy status if it is marked busy
+and in progress. Morning reads the local day's agenda.
+
+The default Host has no iCloud reader. The integration fixture supplies one
+after ATL and quota admission. A missing, failed or timed-out read produces
+`unavailable` for the same eligible check. The Host gives a reader one second
+and the bedtime path makes no Calendar request.
+
+```sh
+pnpm exec vitest run src/observations/calendar.test.ts \
+  src/observations/contact.test.ts src/modules/observations/host.test.ts
+```

@@ -93,3 +93,14 @@ export function parseZonedToUtc(input: string, tz: string): Date {
   const offsetMs = zonedAsUtcMs - asIfUtc.getTime();
   return new Date(asIfUtc.getTime() - offsetMs);
 }
+
+export function localClockMillis(date: string, stamp: string, zone: string) {
+  const wallTime = date + ' ' + stamp;
+  const instant = parseZonedToUtc(date + 'T' + stamp + ':00', zone).getTime();
+  const rendered = formatLocalStamp(new Date(instant), zone);
+  if (rendered === wallTime) return instant;
+  const adjusted =
+    instant + Date.parse(wallTime.replace(' ', 'T') + 'Z') - Date.parse(rendered.replace(' ', 'T') + 'Z');
+  // During a spring-forward gap, advance to the later of the two candidates.
+  return formatLocalStamp(new Date(adjusted), zone) === wallTime ? adjusted : Math.max(instant, adjusted);
+}

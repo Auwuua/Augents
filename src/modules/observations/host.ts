@@ -23,6 +23,7 @@ import {
 import { createDeploymentATLProvider } from '../../observations/index.js';
 import { checkObservations, liveWindow, MINUTE } from '../../observations/live-schedule.js';
 import { observationContact } from '../../observations/contact.js';
+import { readCalendarContact, type ICloudCalendarReader } from '../../observations/calendar.js';
 import { codexQuotaDecision, quotaNotice } from '../../observations/quota.js';
 import { createStatusFormatter, type StatusLabels } from '../../observations/status.js';
 import { requestWake } from '../../request-wake.js';
@@ -104,6 +105,7 @@ export function startObservationHost(
   config: ObservationsConfig,
   delivery: ChannelDeliveryAdapter,
   signal: AbortSignal,
+  calendarReader?: ICloudCalendarReader,
 ) {
   const { target } = config;
   fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
@@ -224,6 +226,14 @@ export function startObservationHost(
             if (current?.admission === 'admitted') return 'duplicate_opportunity';
             const id = observationId(event.opportunityId);
             if (!inboundHas(address.session, id)) {
+              const calendar = await readCalendarContact(
+                calendarReader,
+                event.phase,
+                Date.now(),
+                edited.timezone,
+                calendarReader && AbortSignal.any([signal, AbortSignal.timeout(1000)]),
+              );
+              if (signal.aborted || !eventActive(event)) return 'wake_rejected_stale';
               store.reserve(event, address.session.id);
               const submittedAt = Date.now();
               await writeSessionMessage(target.augentId, address.session.id, {
@@ -237,7 +247,7 @@ export function startObservationHost(
                   event: 'contact',
                   payload: event,
                   submittedAt: new Date(submittedAt).toISOString(),
-                  contact: observationContact(event, submittedAt, edited.timezone),
+                  contact: observationContact(event, submittedAt, edited.timezone, calendar),
                   reminderPrompt,
                 }),
               });

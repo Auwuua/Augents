@@ -67,6 +67,7 @@ vi.mock('../../session-manager.js', () => ({ sessionDir: () => tests.root, write
 import { startObservationHost } from './host.js';
 import { openObservationStore } from './store.js';
 import { loadObservationSettings } from '../../observations/preferences.js';
+import type { ICloudCalendarReader } from '../../observations/calendar.js';
 
 it('uses the original DM and restores a protected private message only after a fresh quota read', async () => {
   vi.useFakeTimers();
@@ -177,5 +178,113 @@ it('uses the original DM and restores a protected private message only after a f
     inbound.close();
     vi.useRealTimers();
     fs.rmSync(tests.root, { recursive: true, force: true });
+  }
+});
+
+it('reads Calendar only for admitted candidates and keeps the same schedule and wake IDs', async () => {
+  vi.useFakeTimers();
+  const observationsFile = path.join(tests.root, 'observations.sqlite');
+  const run = async (calendar: ICloudCalendarReader) => {
+    fs.mkdirSync(tests.root, { recursive: true });
+    fs.writeFileSync(path.join(tests.root, 'observations-settings.json'), '{"timezone":"America/Los_Angeles"}');
+    const store = openObservationStore(observationsFile);
+    store.saveCheck({ morningComplete: '2026-12-03' });
+    store.close();
+    vi.setSystemTime(new Date('2026-12-03T20:00:00Z'));
+    tests.write.mockReset().mockResolvedValue(undefined);
+    tests.wake.mockClear().mockResolvedValue(true);
+    let running = true;
+    tests.current.mockImplementation(async () => ({
+      source: 'atimelogger-cloud',
+      status: running ? 'running' : 'idle',
+      availability: 'available',
+      observedAt: new Date().toISOString(),
+      timers: running ? [{ id: 'fixture', status: 'running', category: { id: 'work' } }] : [],
+    }));
+    tests.latest.mockImplementation(async () => ({
+      source: 'atimelogger-cloud',
+      status: 'found',
+      availability: 'available',
+      observedAt: new Date().toISOString(),
+      activity: { category: { id: 'other' }, startedAt: '2026-12-03T17:00:00Z', endedAt: '2026-12-03T18:00:00Z' },
+    }));
+    const config = { target, sleepTypeIds: ['sleep'], readSettings: loadObservationSettings(tests.root) };
+    const delivery = { deliver: vi.fn() };
+    const reader = vi.fn(calendar);
+    const start = () => startObservationHost(config, delivery, new AbortController().signal, reader);
+    const checkpoint = () => {
+      const current = openObservationStore(observationsFile);
+      try {
+        return current.readSchedule();
+      } finally {
+        current.close();
+      }
+    };
+    let runtime = start();
+    try {
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(tests.write).not.toHaveBeenCalled();
+      expect(reader).not.toHaveBeenCalled();
+      running = false;
+      vi.setSystemTime(new Date('2026-12-03T20:30:00Z'));
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(reader).toHaveBeenCalledTimes(1);
+      expect(tests.wake).toHaveBeenCalledTimes(1);
+      const packet = JSON.parse(tests.write.mock.calls[0]?.[2].content);
+      const nextAt = checkpoint().nextAt;
+      await runtime.stop();
+      runtime = start();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(tests.wake).toHaveBeenCalledTimes(1);
+      expect(reader).toHaveBeenCalledTimes(1);
+      vi.setSystemTime(new Date('2026-12-04T08:15:00Z'));
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(tests.wake).toHaveBeenCalledTimes(2);
+      expect(reader).toHaveBeenCalledTimes(1);
+      const bedtime = JSON.parse(tests.write.mock.calls[1]?.[2].content);
+      expect(bedtime.contact.eventType).toBe('bedtimeCheckIn');
+      expect(bedtime.contact.payload).not.toHaveProperty('appleCalendar');
+      tests.latest.mockImplementation(async () => ({
+        source: 'atimelogger-cloud',
+        status: 'found',
+        availability: 'available',
+        observedAt: new Date().toISOString(),
+        activity: { category: { id: 'sleep' }, startedAt: '2026-12-04T08:55:00Z', endedAt: '2026-12-04T15:20:00Z' },
+      }));
+      vi.setSystemTime(new Date('2026-12-04T15:30:00Z'));
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(tests.wake).toHaveBeenCalledTimes(3);
+      expect(reader).toHaveBeenCalledTimes(2);
+      const morning = JSON.parse(tests.write.mock.calls[2]?.[2].content);
+      expect(morning.contact.eventType).toBe('morningGreeting');
+      expect(morning.contact.payload.appleCalendar).toHaveProperty('status');
+      return {
+        nextAt,
+        id: packet.payload.opportunityId,
+        submittedAt: packet.submittedAt,
+        calendar: packet.contact.payload.appleCalendar,
+      };
+    } finally {
+      await runtime.stop();
+      fs.rmSync(tests.root, { recursive: true, force: true });
+    }
+  };
+  try {
+    const busy = await run(async () => ({
+      status: 'available',
+      events: [
+        { kind: 'timed', availability: 'busy', startsAt: '2026-12-03T20:00:00Z', endsAt: '2026-12-03T20:55:00Z' },
+      ],
+    }));
+    const unavailable = await run(async () => ({ status: 'unavailable' }));
+    expect(busy.calendar).toMatchObject({ status: 'busy' });
+    expect(unavailable.calendar).toEqual({ status: 'unavailable' });
+    expect(busy).toMatchObject({
+      id: unavailable.id,
+      nextAt: unavailable.nextAt,
+      submittedAt: unavailable.submittedAt,
+    });
+  } finally {
+    vi.useRealTimers();
   }
 });
