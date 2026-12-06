@@ -119,7 +119,7 @@ export function observationInstructions(row: MailboxEvent, policy?: string) {
   const custom = content.reminderPrompt as string | undefined;
   const calendar = content.contact?.payload?.appleCalendar;
   const linkInstruction =
-    calendar?.status === 'busy' || calendar?.status === 'notBusy'
+    calendar?.status === 'busy' || calendar?.status === 'noActiveEvent' || calendar?.status === 'notBusy'
       ? '\nShare a Calendar event information link only if the user explicitly asks for it.'
       : '';
   const instruction =

@@ -332,7 +332,7 @@ saving time.
 
 | `eventType` | `payload.aTimeLogger` in addition to `status` and `checkedAt` | `payload.appleCalendar` |
 | --- | --- | --- |
-| `morningGreeting` | `lastSleepEndedAt` when available | `status` and `today` from the selected calendars. A successful empty agenda is `{"status":"notBusy","today":[]}`. An unreadable source is `{"status":"unavailable"}`. |
+| `morningGreeting` | `lastSleepEndedAt` when available | `status` and `today` from the selected calendars. A successful empty agenda is `{"status":"noActiveEvent","today":[]}`. An unreadable source is `{"status":"unavailable"}`. |
 | `daytimeCheckIn` | `lastActivityEndedAt` when available | `status`, `currentBusyEvents` when busy, and `nextEvent` when a relevant event begins in the next 60 minutes. |
 | `bedtimeCheckIn` | Current status and query time only | All payload fields are ATL fields in this phase. |
 
@@ -341,10 +341,10 @@ query time. An optional history end field describes a saved ATL interval.
 Omit it when there is no qualifying record. Use the saved end time as evidence
 of the recorded interval, and keep wake-up and sync time separate.
 
-`appleCalendar.status` is `busy`, `notBusy` or `unavailable`. `busy` describes
+`appleCalendar.status` is `busy`, `noActiveEvent` or `unavailable`. `busy` describes
 an ongoing timed event explicitly marked busy in a selected calendar. All-day,
-tentative and unmarked events are outside the busy rule. `notBusy` describes
-the selected calendars' schedule. Morning uses `today` as the agenda.
+tentative and unmarked events are outside the busy rule. `noActiveEvent`
+means no timed event marked busy is in progress in the selected calendars. Morning uses `today` as the agenda.
 Daytime uses the current busy list and the next relevant timed event.
 Until Calendar is connected, fixtures or an `unavailable` result provide
 the interface for daytime and morning.

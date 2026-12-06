@@ -29,8 +29,8 @@ export type ICloudCalendarReader = (
 type AgendaEntry = { startsAt: string; endsAt: string; title?: string } & Omit<CalendarMetadata, 'sharedTitle'>;
 export type AppleCalendarContact =
   | { status: 'unavailable' }
-  | { status: 'busy' | 'notBusy'; today: AgendaEntry[] }
-  | { status: 'busy' | 'notBusy'; currentBusyEvents?: AgendaEntry[]; nextEvent?: AgendaEntry };
+  | { status: 'busy' | 'noActiveEvent'; today: AgendaEntry[] }
+  | { status: 'busy' | 'noActiveEvent'; currentBusyEvents?: AgendaEntry[]; nextEvent?: AgendaEntry };
 
 const unavailable = { status: 'unavailable' } as const;
 const lookAhead = 60 * 60_000;
@@ -100,7 +100,7 @@ export async function readCalendarContact(
     }
     timed.sort((a, b) => a.starts - b.starts || a.ends - b.ends);
     const busy = timed.filter((event) => event.busy && event.starts <= now && now < event.ends);
-    const status = busy.length ? 'busy' : 'notBusy';
+    const status = busy.length ? 'busy' : 'noActiveEvent';
     if (phase === 'morning') {
       allDay.sort((a, b) => a.date.localeCompare(b.date));
       return {

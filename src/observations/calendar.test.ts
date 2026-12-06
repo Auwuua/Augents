@@ -56,7 +56,7 @@ it('reads the local morning agenda and preserves the exclusive all-day end date'
     ],
   }));
   expect(await readCalendarContact(reader, 'morning', spring, zone)).toEqual({
-    status: 'notBusy',
+    status: 'noActiveEvent',
     today: [
       { startsAt: '03-07', endsAt: '03-09', title: 'Holiday' },
       { startsAt: '03-08 08:30', endsAt: '03-08 09:30' },
@@ -76,8 +76,8 @@ it('distinguishes an empty schedule from a failed read and skips the bedtime rea
   const reader = vi.fn<ICloudCalendarReader>(async () => ({ status: 'available', events: [] }));
   expect(await readCalendarContact(reader, 'bedtime', now, zone)).toBeUndefined();
   expect(reader).not.toHaveBeenCalled();
-  expect(await readCalendarContact(reader, 'day', now, zone)).toEqual({ status: 'notBusy' });
-  expect(await readCalendarContact(reader, 'morning', now, zone)).toEqual({ status: 'notBusy', today: [] });
+  expect(await readCalendarContact(reader, 'day', now, zone)).toEqual({ status: 'noActiveEvent' });
+  expect(await readCalendarContact(reader, 'morning', now, zone)).toEqual({ status: 'noActiveEvent', today: [] });
   reader.mockResolvedValueOnce({ status: 'unavailable' }).mockRejectedValueOnce(new Error('synthetic unavailable'));
   expect(await readCalendarContact(reader, 'day', now, zone)).toEqual({ status: 'unavailable' });
   expect(await readCalendarContact(reader, 'morning', now, zone)).toEqual({ status: 'unavailable' });

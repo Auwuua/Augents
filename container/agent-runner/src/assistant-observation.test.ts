@@ -40,7 +40,7 @@ test('an observation uses the existing continuation and one raw reply to the tru
     payload: {
       aTimeLogger: { status: 'idle', checkedAt: '12-04 08:29', lastSleepEndedAt: '12-04 08:14' },
       appleCalendar: {
-        status: 'notBusy',
+        status: 'noActiveEvent',
         today: [{ startsAt: '12-04 11:30', endsAt: '12-04 12:00', link: 'https://example.org/events/fixture' }],
       },
     },
