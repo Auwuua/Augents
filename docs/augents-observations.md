@@ -224,12 +224,13 @@ receipts in private `data/observations.sqlite`. It enqueues an observation
 with its source, status, reason, observation time, optional end time and a
 short expiry. A waking observation runs as its own turn on the original
 Codex continuation. Save [the settings example](fixtures/observations-settings.example.json)
-as `observations-settings.json` in the deployment root. Set an explicit IANA
-`timezone` in that file. The opt-in Host validates settings at startup.
+as `observations-settings.json` in the deployment root. An optional IANA
+`timezone` overrides `America/Los_Angeles`. A missing or invalid timezone
+uses Los Angeles while other valid settings in the file still apply.
 The existing `preferencesFile` option can point to a separate settings
 directory. If that directory has a legacy settings file, the Host copies
 its values into the new filename and uses the explicit legacy deployment
-timezone when the old file did not provide one. Keep the old file for rollback.
+timezone when it is valid and the old file did not provide one. Keep the old file for rollback.
 MaiSpace's agreed local settings location is
 `Deployment/settings/observations-settings.json` outside the Git checkout.
 Set `preferencesFile` to that file when configuring its assembled Host.
@@ -284,13 +285,13 @@ format and expiry. In project discussion,
 Assistant Augent. The deployed Augent identity and Slack route retain their
 existing values.
 
-The target deployment settings file is `observations-settings.json`. Its
-manually configured IANA `timezone` provides the time zone for scheduling and
-message formatting. Migrate `observation-settings.json` while preserving existing
+The deployment settings file is `observations-settings.json`. Its optional
+IANA `timezone` provides the time zone for scheduling and message formatting.
+The default is `America/Los_Angeles`. Migrate `observation-settings.json` while preserving existing
 values and updating the loader, examples, installation and LaunchAgent references.
 Carry the previously explicit deployment time zone into the settings file if it
-was stored separately. Resolve a missing or invalid zone explicitly. Use the
-configured zone for conversion, including offset transitions.
+was stored separately and remains valid. Missing or invalid values use the
+default. Conversions use the resolved zone, including offset transitions.
 
 The model receives exactly the six envelope fields in this example. The Host owns
 `eventID` (formerly `opportunityId`), `expiresAt` and the next scan time. Keep

@@ -16,6 +16,12 @@ export interface ObservationPreferences extends ObservationTiming {
   prompts?: Partial<Record<'morning' | 'day' | 'bedtime', string>>;
 }
 
+export interface ObservationSettings extends ObservationPreferences {
+  timezone: string;
+}
+
+export const defaultObservationTimezone = 'America/Los_Angeles';
+
 export const defaultObservationTiming: Readonly<ObservationTiming> = {
   morningStart: '07:30',
   dayEnd: '00:00',
@@ -36,7 +42,7 @@ function minutesSinceMorning(time: string, morningStart: string): number {
   return (minutes(time) - minutes(morningStart) + 1440) % 1440;
 }
 
-function parsePreferences(raw: string, fallback: ObservationTiming): ObservationPreferences {
+function parsePreferences(raw: string, fallback: ObservationTiming): ObservationSettings {
   const {
     morningStart = fallback.morningStart,
     dayEnd = fallback.dayEnd,
@@ -47,6 +53,7 @@ function parsePreferences(raw: string, fallback: ObservationTiming): Observation
     graceMinutes = fallback.graceMinutes,
     graceRecheckDelayMinutes = fallback.graceRecheckDelayMinutes,
     prompts,
+    timezone,
   } = JSON.parse(raw);
   if (
     !localTime(morningStart) ||
@@ -85,6 +92,7 @@ function parsePreferences(raw: string, fallback: ObservationTiming): Observation
     graceMinutes,
     graceRecheckDelayMinutes,
     prompts,
+    timezone: observationTimezone(timezone),
   };
 }
 
@@ -117,24 +125,26 @@ export function readObservationPreferences(
   file: string | undefined,
   defaults: Partial<ObservationTiming>,
   onInvalid: () => void,
-): () => ObservationPreferences {
+): () => ObservationSettings {
   const fallback = { ...defaultObservationTiming, ...defaults };
-  return watchSettings(file, fallback, (raw) => parsePreferences(raw, fallback), onInvalid);
+  return watchSettings(
+    file,
+    { ...fallback, timezone: defaultObservationTimezone },
+    (raw) => parsePreferences(raw, fallback),
+    onInvalid,
+  );
 }
 
-function isIanaTimezone(timezone: string): boolean {
-  if (/^[+-]/.test(timezone)) return false;
+function observationTimezone(value: unknown): string {
+  const timezone = typeof value === 'string' ? value.trim() : '';
+  if (!timezone || /^[+-]/.test(timezone)) return defaultObservationTimezone;
   try {
     Intl.DateTimeFormat('en', { timeZone: timezone });
-    return true;
+    return timezone;
   } catch (error) {
-    if (error instanceof RangeError) return false;
+    if (error instanceof RangeError) return defaultObservationTimezone;
     throw error;
   }
-}
-
-export interface ObservationSettings extends ObservationPreferences {
-  timezone: string;
 }
 
 export const observationsSettingsName = 'observations-settings.json';
@@ -153,13 +163,7 @@ export function loadObservationSettings(
     ...defaultObservationTiming,
     graceMinutes: options.graceMinutes ?? defaultObservationTiming.graceMinutes,
   };
-  const parse = (raw: string): ObservationSettings => {
-    const { timezone } = JSON.parse(raw);
-    if (typeof timezone !== 'string' || !isIanaTimezone(timezone)) {
-      throw new Error('Observations settings require an explicit IANA timezone in ' + file);
-    }
-    return { ...parsePreferences(raw, fallback), timezone };
-  };
+  const parse = (raw: string) => parsePreferences(raw, fallback);
 
   if (!fs.existsSync(file)) {
     if (!fs.existsSync(legacy)) throw new Error('Missing Observations settings file: ' + file);
@@ -168,7 +172,7 @@ export function loadObservationSettings(
       JSON.stringify(
         {
           ...old,
-          timezone: old.timezone === undefined ? options.legacyTimezone : old.timezone,
+          timezone: observationTimezone(old.timezone === undefined ? options.legacyTimezone : old.timezone),
         },
         null,
         2,

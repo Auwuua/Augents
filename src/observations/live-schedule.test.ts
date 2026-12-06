@@ -11,7 +11,7 @@ import { loadObservationSettings, readObservationPreferences } from './preferenc
 
 const settings = { timezone: 'America/Los_Angeles', sleepTypeIds: ['sleep'] };
 
-it('migrates an explicitly selected timezone and preferences while validating the new file', () => {
+it('migrates the selected timezone and hot-loads valid overrides with a Los Angeles fallback', () => {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'observations-migration-'));
   const file = path.join(folder, 'observations-settings.json');
   const legacy = path.join(folder, 'observation-settings.json');
@@ -21,10 +21,9 @@ it('migrates an explicitly selected timezone and preferences while validating th
   try {
     expect(() => loadObservationSettings(folder)).toThrow('Missing Observations settings file');
     fs.writeFileSync(legacy, previous);
-    expect(() => loadObservationSettings(folder)).toThrow('explicit IANA timezone');
-    const read = loadObservationSettings(folder, { legacyTimezone: 'America/Los_Angeles' }, invalid);
+    const read = loadObservationSettings(folder, { legacyTimezone: 'Asia/Tokyo' }, invalid);
     expect(read()).toMatchObject({
-      timezone: 'America/Los_Angeles',
+      timezone: 'Asia/Tokyo',
       morningStart: '08:30',
       dayEnd: '22:00',
       bedtimeStart: '22:45',
@@ -33,12 +32,14 @@ it('migrates an explicitly selected timezone and preferences while validating th
     });
     expect(fs.readFileSync(legacy, 'utf8')).toBe(previous);
     const migrated = fs.readFileSync(file, 'utf8');
-    fs.writeFileSync(file, migrated.replace('America/Los_Angeles', '+08:00'));
-    expect(read().timezone).toBe('America/Los_Angeles');
-    expect(invalid).toHaveBeenCalledOnce();
-    expect(() => loadObservationSettings(folder, { legacyTimezone: 'UTC' })).toThrow('explicit IANA timezone');
-    fs.writeFileSync(file, migrated.replace('America/Los_Angeles', 'Asia/Tokyo'));
-    expect(read().timezone).toBe('Asia/Tokyo');
+    for (const timezone of ['Not/AZone', '+08:00', undefined]) {
+      fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(migrated), timezone, graceMinutes: 20 }));
+      expect(read()).toMatchObject({ timezone: 'America/Los_Angeles', graceMinutes: 20 });
+      expect(loadObservationSettings(folder, { legacyTimezone: 'UTC' })().timezone).toBe('America/Los_Angeles');
+    }
+    expect(invalid).not.toHaveBeenCalled();
+    fs.writeFileSync(file, migrated.replace('Asia/Tokyo', 'Europe/Paris'));
+    expect(read().timezone).toBe('Europe/Paris');
   } finally {
     fs.rmSync(folder, { recursive: true, force: true });
   }
@@ -53,6 +54,7 @@ it('reloads valid settings and keeps the last valid edit through a partial save'
     const read = readObservationPreferences(file, { morningStart: '07:30', graceMinutes: 30 }, invalid);
     const first = read();
     expect(first).toMatchObject({
+      timezone: 'America/Los_Angeles',
       morningStart: '08:00',
       dayEnd: '00:00',
       bedtimeStart: '00:15',
@@ -65,10 +67,11 @@ it('reloads valid settings and keeps the last valid edit through a partial save'
     expect(invalid).toHaveBeenCalledTimes(1);
     fs.writeFileSync(
       file,
-      '{"morningStart":"08:15","dayEnd":"22:30","bedtimeStart":"23:15","graceMinutes":10,"prompts":{"day":"Updated"}}',
+      '{"morningStart":"08:15","dayEnd":"22:30","bedtimeStart":"23:15","graceMinutes":10,"prompts":{"day":"Updated"},"timezone":"Asia/Tokyo"}',
     );
     const revised = read();
     expect(revised).toMatchObject({
+      timezone: 'Asia/Tokyo',
       morningStart: '08:15',
       dayEnd: '22:30',
       bedtimeStart: '23:15',
