@@ -1,6 +1,6 @@
 import { formatLocalStamp, localClockMillis as local } from '../timezone.js';
 import type { ATLCurrentState, ATLLatestActivity } from './atl.js';
-import { mayRemindDuringDay, type ObservationEvent, type ObservationPhase } from './event.js';
+import { mayRemindDuringDay, observationActivityType, type ObservationEvent, type ObservationPhase } from './event.js';
 import { defaultObservationTiming, type ObservationTiming } from './preferences.js';
 
 export const MINUTE = 60_000;
@@ -151,6 +151,7 @@ export async function checkObservations(
   let outcome = 'atl_current_unknown';
   let reason: ObservationEvent['reason'] | undefined;
   let endedAt: string | undefined;
+  let lastActivityType: ObservationEvent['lastActivityType'];
 
   const failures = [current, ...(latest ? [latest] : [])].flatMap((sample) =>
     sample.availability === 'stale' ? [sample.refreshFailure] : sample.availability === 'unavailable' ? [sample] : [],
@@ -187,6 +188,7 @@ export async function checkObservations(
     } else {
       const ended = Date.parse(latest.activity.endedAt);
       endedAt = latest.activity.endedAt;
+      if (phase === 'day') lastActivityType = observationActivityType(latest.activity.category.name);
       if (ended > after) outcome = 'atl_history_uncertain';
       else if (phase === 'morning') {
         outcome = 'no_night_sleep_end';
@@ -226,6 +228,7 @@ export async function checkObservations(
         status: current.status,
         observedAt,
         ...(phase !== 'bedtime' && endedAt && { endedAt }),
+        ...(lastActivityType && { lastActivityType }),
         expiresAt: iso(expiresAt),
       });
       if (typeof result === 'object') {

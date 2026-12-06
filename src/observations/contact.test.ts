@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 
 import { observationContact } from './contact.js';
-import type { ObservationEvent } from './event.js';
+import { observationActivityType, type ObservationEvent } from './event.js';
 
 const sample: ObservationEvent = {
   phase: 'day',
@@ -10,6 +10,7 @@ const sample: ObservationEvent = {
   source: 'atimelogger-cloud',
   observedAt: '2027-01-01T07:59:54Z',
   endedAt: '2027-01-01T06:38:00Z',
+  lastActivityType: 'Focus-Other',
   opportunityId: 'day-1798790394000',
   expiresAt: '2027-01-01T08:02:54Z',
 };
@@ -24,7 +25,12 @@ it('projects the submission and ATL observation independently across midnight an
     eventTime: '2027-01-01T00:00:04',
     timezone: zone,
     payload: {
-      aTimeLogger: { status: 'paused', checkedAt: '12-31 23:59', lastActivityEndedAt: '12-31 22:38' },
+      aTimeLogger: {
+        status: 'paused',
+        checkedAt: '12-31 23:59',
+        lastActivityEndedAt: '12-31 22:38',
+        lastActivityType: 'Focus-Other',
+      },
       appleCalendar: { status: 'unavailable' },
     },
   });
@@ -45,6 +51,24 @@ it('projects the submission and ATL observation independently across midnight an
   expect(observationContact({ ...sample, phase: 'bedtime' }, submitted, zone).payload).toEqual({
     aTimeLogger: { status: 'paused', checkedAt: '12-31 23:59' },
   });
+});
+
+it('maps only approved ATL names and omits the category when no paired interval is available', () => {
+  expect(['Study', 'Work', 'Other', 'Exercise', 'Sleep', 'Unknown', undefined].map(observationActivityType)).toEqual([
+    'Focus-Study',
+    'Focus-Work',
+    'Focus-Other',
+    'Exercise',
+    'Sleep',
+    undefined,
+    undefined,
+  ]);
+  expect(
+    observationContact({ ...sample, lastActivityType: undefined }, submitted, zone).payload.aTimeLogger,
+  ).not.toHaveProperty('lastActivityType');
+  expect(observationContact({ ...sample, endedAt: undefined }, submitted, zone).payload.aTimeLogger).not.toHaveProperty(
+    'lastActivityType',
+  );
 });
 
 it('uses the configured IANA zone through both daylight saving transitions', () => {

@@ -43,7 +43,11 @@ export function observationContact(
       aTimeLogger: {
         status: event.status,
         checkedAt: shortContactTime(event.observedAt, timezone),
-        ...(ended && event.phase === 'day' && { lastActivityEndedAt: ended }),
+        ...(ended &&
+          event.phase === 'day' && {
+            lastActivityEndedAt: ended,
+            ...(event.lastActivityType && { lastActivityType: event.lastActivityType }),
+          }),
         ...(ended && event.phase === 'morning' && { lastSleepEndedAt: ended }),
       },
       ...(event.phase !== 'bedtime' && { appleCalendar: calendar ?? { status: 'unavailable' } }),

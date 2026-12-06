@@ -311,7 +311,8 @@ protocol outside the JSON data.
     "aTimeLogger": {
       "status": "idle",
       "checkedAt": "12-07 13:20",
-      "lastActivityEndedAt": "12-07 12:52"
+      "lastActivityEndedAt": "12-07 12:52",
+      "lastActivityType": "Focus-Other"
     },
     "appleCalendar": {
       "status": "busy",
@@ -333,7 +334,7 @@ saving time.
 | `eventType` | `payload.aTimeLogger` in addition to `status` and `checkedAt` | `payload.appleCalendar` |
 | --- | --- | --- |
 | `morningGreeting` | `lastSleepEndedAt` when available | `status` and `today` from the selected calendars. A successful empty agenda is `{"status":"noActiveEvent","today":[]}`. An unreadable source is `{"status":"unavailable"}`. |
-| `daytimeCheckIn` | `lastActivityEndedAt` when available | `status`, `currentBusyEvents` when busy, and `nextEvent` when a relevant event begins in the next 60 minutes. |
+| `daytimeCheckIn` | `lastActivityEndedAt` and optional `lastActivityType` from the same saved ATL interval. Known categories only: `Focus-Study`, `Focus-Work`, `Focus-Other`, `Exercise`, `Sleep`. Omit an unknown category; no extra ATL request is needed. | `status`, `currentBusyEvents` when busy, and `nextEvent` when a relevant event begins in the next 60 minutes. |
 | `bedtimeCheckIn` | Current status and query time only | All payload fields are ATL fields in this phase. |
 
 `aTimeLogger.status` is `running`, `paused` or `idle`. `checkedAt` is the ATL

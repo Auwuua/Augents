@@ -102,7 +102,12 @@ function timeline(initial: string, overrides = {}) {
     availability: 'available',
     readFrom: 'cloud',
     observedAt: new Date(now).toISOString(),
-    activity: { id: 'synthetic', category: { id }, startedAt: started, endedAt: ended },
+    activity: {
+      id: 'synthetic',
+      category: { id, name: id === 'sleep' ? 'Sleep' : 'Other' },
+      startedAt: started,
+      endedAt: ended,
+    },
   });
   const readers = {
     current: vi.fn(async (): Promise<ATLCurrentState> =>
@@ -300,7 +305,12 @@ it('applies idle grace to a paused daytime timer and retains the ATL status in t
   t.at('2026-12-05T11:33:00-08:00');
   expect(await t.check(state)).toMatchObject({ phase: 'day', status: 'paused', outcome: 'wake_enqueued' });
   expect(t.admitted).toHaveLength(1);
-  expect(t.admitted[0]).toMatchObject({ reason: 'activity_grace_elapsed', status: 'paused' });
+  expect(t.admitted[0]).toMatchObject({
+    reason: 'activity_grace_elapsed',
+    status: 'paused',
+    lastActivityType: 'Focus-Other',
+    endedAt: '2026-12-05T11:12:00-08:00',
+  });
   expect(validObservation(t.admitted[0]!)).toBe(true);
   expect(t.readers.latest).toHaveBeenCalledTimes(2);
   expect(t.readers.latestSleep).not.toHaveBeenCalled();

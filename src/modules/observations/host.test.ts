@@ -99,7 +99,7 @@ it('keeps the original DM and quota scheduling when the Calendar file is malform
     availability: 'available',
     observedAt: fetchTime(),
     activity: {
-      category: { id: 'different-category' },
+      category: { id: 'different-category', name: 'Work' },
       startedAt: '2026-12-04T02:00:00Z',
       endedAt: '2026-12-04T03:00:00Z',
     },
@@ -150,7 +150,12 @@ it('keeps the original DM and quota scheduling when the Calendar file is malform
       eventTime: '2026-12-03T20:00:01',
       timezone: 'America/Los_Angeles',
       payload: {
-        aTimeLogger: { status: 'idle', checkedAt: '12-03 19:59', lastActivityEndedAt: '12-03 19:00' },
+        aTimeLogger: {
+          status: 'idle',
+          checkedAt: '12-03 19:59',
+          lastActivityEndedAt: '12-03 19:00',
+          lastActivityType: 'Focus-Work',
+        },
         appleCalendar: { status: 'unavailable' },
       },
     });

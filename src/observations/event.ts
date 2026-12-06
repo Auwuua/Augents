@@ -8,6 +8,24 @@ const reasons = {
 } as const;
 
 export type ObservationPhase = keyof typeof reasons;
+export type ObservationActivityType = 'Focus-Study' | 'Focus-Work' | 'Focus-Other' | 'Exercise' | 'Sleep';
+
+export function observationActivityType(category: string | undefined): ObservationActivityType | undefined {
+  switch (category?.trim().toLowerCase()) {
+    case 'study':
+      return 'Focus-Study';
+    case 'work':
+      return 'Focus-Work';
+    case 'other':
+      return 'Focus-Other';
+    case 'exercise':
+      return 'Exercise';
+    case 'sleep':
+      return 'Sleep';
+    default:
+      return undefined;
+  }
+}
 export interface ObservationEvent {
   opportunityId: string;
   phase: ObservationPhase;
@@ -16,6 +34,7 @@ export interface ObservationEvent {
   observedAt: string;
   status: string;
   endedAt?: string;
+  lastActivityType?: ObservationActivityType;
   expiresAt: string;
 }
 export function observationId(opportunity: string): string {
