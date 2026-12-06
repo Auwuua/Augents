@@ -354,9 +354,9 @@ subject to the configured sharing scope:
 
 | Field | Value |
 | --- | --- |
-| `location` | A short venue name. Use the first non-blank line of the location after trimming. Omit it when the line looks like an address, coordinates, a URL, or cannot be identified as a venue name. |
+| `location` | A short venue name from the first non-blank line. Remove same-line addresses and coordinates when the venue can be separated. Omit ambiguous locations. |
 | `hasOnlineJoin` | `true` when the event URL or notes contain a recognized meeting join link. Omit it otherwise. |
-| `link` | The first clearly relevant public HTTP(S) event information link in the notes. Exclude meeting join, cancellation, rescheduling, login, credential-bearing and clearly restricted links. Inspect the note locally without fetching linked pages. |
+| `link` | The first clearly relevant public HTTP(S) event information link in the notes. Use only the base URL for Luma short event pages. Exclude meeting joins, redirects, cancellation, rescheduling, login, credential-bearing and clearly restricted links. Inspect the note locally without fetching linked pages. |
 
 Show the information link to the user only on request. Keep original street
 addresses, coordinates, meeting links, notes, attendees, recurrence rules and
@@ -380,8 +380,8 @@ Daytime picks the first future timed event up to and including 60 minutes
 from the read. A timed event contributes to busy status if it is marked busy
 and in progress. Morning reads the local day's agenda.
 
-The macOS reader uses EventKit with read-only operations and checks only the
-configured iCloud calendars. A missing, failed or timed-out read produces
+The macOS reader uses EventKit with read-only operations and checks the
+configured iCloud source. A missing, failed or timed-out read produces
 `unavailable` for the same eligible check. The Host gives a reader one second
 and the bedtime path makes no Calendar request.
 
@@ -390,8 +390,11 @@ Use the same signed bundle for operator verification and the service. The
 service launches it through Launch Services under the logged-in Mac account.
 Apple requires Full Access to read events. Only the operator's explicit
 `authorize` call requests it. Normal reads with no grant return unavailable.
-The reader requires both the iCloud source ID and the selected calendar ID.
-The `share` list is per calendar and controls each optional field.
+The source ID selects an iCloud account. The same `share` list applies to all
+event calendars visible on that source, including calendars added later.
+The reader refreshes the calendar list before each read and leaves other
+sources outside the query. Existing per-calendar configurations remain scoped
+to their listed calendars.
 
 ```sh
 app="/absolute/private/path/Augents Calendar Reader.app"
@@ -407,7 +410,8 @@ only times, availability and field-presence checks. Set `calendarFile` to
 that file's path in the formal Host integration JSON when enabling the reader.
 Relative bundle paths resolve from the Calendar config directory. The
 file-based process exchange uses an owner-only temporary directory and
-removes the request and response after reading.
+removes the request and response after reading. A missing or invalid Calendar
+config emits a diagnostic and allows the Host to start with ATL observations.
 
 ```sh
 pnpm exec vitest run src/observations/calendar.test.ts src/observations/eventkit-calendar.test.ts \

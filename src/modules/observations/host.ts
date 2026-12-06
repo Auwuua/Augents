@@ -234,6 +234,9 @@ export function startObservationHost(
                 edited.timezone,
                 calendarReader && AbortSignal.any([signal, AbortSignal.timeout(1000)]),
               );
+              if (calendarReader && calendar?.status === 'unavailable' && !signal.aborted) {
+                log.warn('Observations Calendar read unavailable');
+              }
               if (signal.aborted || !eventActive(event)) return 'wake_rejected_stale';
               store.reserve(event, address.session.id);
               const submittedAt = Date.now();

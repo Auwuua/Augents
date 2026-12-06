@@ -1,3 +1,7 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
 import { afterEach, expect, it, vi } from 'vitest';
 
 const state = vi.hoisted(() => ({
@@ -7,10 +11,11 @@ const state = vi.hoisted(() => ({
   routeInbound: vi.fn(),
   startChannels: vi.fn(),
   ready: vi.fn(),
+  warn: vi.fn(),
 }));
 vi.mock('./backfill-container-configs.js', () => ({ backfillContainerConfigs: vi.fn() }));
 vi.mock('./config.js', () => ({ CENTRAL_DB_PATH: ':memory:' }));
-vi.mock('./modules/observations/config.js', () => ({ observationsConfig: () => null }));
+vi.mock('./modules/observations/host.js', () => ({}));
 vi.mock('./circuit-breaker.js', () => ({ enforceStartupBackoff: vi.fn(), resetCircuitBreaker: vi.fn() }));
 vi.mock('./upgrade-state.js', () => ({ enforceUpgradeTripwire: vi.fn() }));
 vi.mock('./db/connection.js', () => ({ initDb: async () => ({ dialect: 'sqlite' }), closeDb: vi.fn() }));
@@ -63,7 +68,7 @@ vi.mock('./modules/index.js', () => ({}));
 vi.mock('./cli/commands/index.js', () => ({}));
 vi.mock('./cli/delivery-action.js', () => ({}));
 vi.mock('./cli/socket-server.js', () => ({ startCliServer: state.ready, stopCliServer: vi.fn() }));
-vi.mock('./log.js', () => ({ log: { info: vi.fn(), error: vi.fn(), warn: vi.fn(), fatal: vi.fn() } }));
+vi.mock('./log.js', () => ({ log: { info: vi.fn(), error: vi.fn(), warn: state.warn, fatal: vi.fn() } }));
 vi.mock('./channels/channel-registry.js', () => ({
   createChannelDeliveryAdapter: () => ({}),
   teardownChannelAdapters: vi.fn(),
@@ -72,7 +77,28 @@ vi.mock('./channels/channel-registry.js', () => ({
 
 afterEach(() => vi.restoreAllMocks());
 
-it('finishes adoption before a channel can route its first inbound message', async () => {
+it('finishes adoption and routes inbound with an optional Calendar file missing', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'observations-startup-'));
+  vi.stubEnv('NANOCLAW_DEPLOYMENT_ROOT', root);
+  vi.stubEnv('NANOCLAW_OBSERVATIONS_CONFIG', 'observations-live.json');
+  vi.stubEnv('OBSERVATIONS_SLACK_WEBHOOK', '');
+  fs.writeFileSync(path.join(root, '.env'), '');
+  fs.writeFileSync(path.join(root, 'observations-settings.json'), '{}');
+  fs.writeFileSync(
+    path.join(root, 'observations-live.json'),
+    JSON.stringify({
+      target: {
+        augentId: 'synthetic-au',
+        messagingGroupId: 'synthetic-group',
+        sessionId: 'synthetic-session',
+        ownerUserId: 'slack:UFIXTURE',
+        platformId: 'slack:DFIXTURE',
+        instance: 'fixture',
+      },
+      sleepTypeIds: ['sleep'],
+      calendarFile: 'missing-calendar.json',
+    }),
+  );
   vi.spyOn(process, 'on').mockReturnValue(process);
   state.routeInbound.mockImplementation(async () => {
     expect(state.adopted).toBe(true);
@@ -85,10 +111,16 @@ it('finishes adoption before a channel can route its first inbound message', asy
       timestamp: new Date().toISOString(),
     });
   });
-  await import('./index.js');
-  await vi.waitFor(() => expect(state.releaseAdoption).toBeDefined());
-  expect(state.routeInbound).not.toHaveBeenCalled();
-  state.releaseAdoption!();
-  await vi.waitFor(() => expect(state.ready).toHaveBeenCalled());
-  expect(state.routeInbound).toHaveBeenCalledOnce();
+  try {
+    await import('./index.js');
+    await vi.waitFor(() => expect(state.releaseAdoption).toBeDefined());
+    expect(state.routeInbound).not.toHaveBeenCalled();
+    state.releaseAdoption!();
+    await vi.waitFor(() => expect(state.ready).toHaveBeenCalled());
+    expect(state.routeInbound).toHaveBeenCalledOnce();
+    expect(state.warn).toHaveBeenCalledWith('Observations Calendar configuration unavailable', { reason: 'missing' });
+  } finally {
+    vi.unstubAllEnvs();
+    fs.rmSync(root, { force: true, recursive: true });
+  }
 });

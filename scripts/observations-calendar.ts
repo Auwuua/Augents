@@ -41,7 +41,8 @@ if (operation === 'authorize' || operation === 'list') {
     JSON.stringify(
       {
         status: result.status,
-        selectedCalendarCount: config.calendars.length,
+        scope: config.sourceId === undefined ? 'explicitCalendars' : 'iCloudSource',
+        ...(config.calendars && { selectedCalendarCount: config.calendars.length }),
         milliseconds: Math.round(performance.now() - before),
         ...(result.status === 'available' && {
           events: result.events.map((event) => ({

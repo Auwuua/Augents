@@ -1,10 +1,5 @@
 {
   "application": "/absolute/private/path/Augents Calendar Reader.app",
-  "calendars": [
-    {
-      "sourceId": "SELECTED_ICLOUD_SOURCE_ID",
-      "calendarId": "SELECTED_CALENDAR_ID",
-      "share": ["title", "location", "hasOnlineJoin", "link"]
-    }
-  ]
+  "sourceId": "SELECTED_ICLOUD_SOURCE_ID",
+  "share": ["title", "location", "hasOnlineJoin", "link"]
 }

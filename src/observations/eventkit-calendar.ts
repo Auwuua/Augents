@@ -15,10 +15,10 @@ interface CalendarSelection {
   calendarId: string;
   share: CalendarSharingField[];
 }
-export interface EventKitCalendarConfig {
-  application: string;
-  calendars: CalendarSelection[];
-}
+export type EventKitCalendarConfig = { application: string } & (
+  | { sourceId: string; share: CalendarSharingField[]; calendars?: never }
+  | { calendars: CalendarSelection[]; sourceId?: never; share?: never }
+);
 type EventKitRequest =
   | { operation: 'authorize' | 'list' }
   | { operation: 'read'; startsAt: string; endsAt: string; calendars: CalendarSelection[] };
@@ -40,14 +40,24 @@ export async function invokeEventKit(
   }
 }
 
-export function parseEventKitCalendarConfig(raw: Record<string, unknown>, directory: string): EventKitCalendarConfig {
-  const { application, calendars } = raw;
-  if (
-    typeof application !== 'string' ||
-    !application.endsWith('.app') ||
-    !Array.isArray(calendars) ||
-    !calendars.length
-  )
+function sharingFields(value: unknown): value is CalendarSharingField[] {
+  return (
+    Array.isArray(value) && value.every((field: unknown) => calendarSharingFields.some((allowed) => allowed === field))
+  );
+}
+
+export function parseEventKitCalendarConfig(value: unknown, directory: string): EventKitCalendarConfig {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid Calendar configuration');
+  const { application, calendars, sourceId, share } = value as Record<string, unknown>;
+  if (typeof application !== 'string' || !application.endsWith('.app'))
+    throw new Error('Calendar configuration needs a reader bundle');
+  const bundle = path.resolve(directory, application);
+  if (sourceId !== undefined) {
+    if (typeof sourceId !== 'string' || !sourceId.trim() || !sharingFields(share) || calendars !== undefined)
+      throw new Error('Invalid iCloud source or sharing scope');
+    return { application: bundle, sourceId, share };
+  }
+  if (!Array.isArray(calendars) || !calendars.length || share !== undefined)
     throw new Error('Calendar configuration needs a reader bundle and selected iCloud calendars');
   const selected = new Set<string>();
   for (const item of calendars) {
@@ -58,13 +68,12 @@ export function parseEventKitCalendarConfig(raw: Record<string, unknown>, direct
       typeof item.calendarId !== 'string' ||
       !item.calendarId.trim() ||
       selected.has(item.calendarId) ||
-      !Array.isArray(item.share) ||
-      item.share.some((field: unknown) => !calendarSharingFields.some((allowed) => allowed === field))
+      !sharingFields(item.share)
     )
       throw new Error('Invalid iCloud calendar selection or sharing scope');
     selected.add(item.calendarId);
   }
-  return { application: path.resolve(directory, application), calendars };
+  return { application: bundle, calendars };
 }
 
 function string(value: unknown): string | undefined {
@@ -75,16 +84,32 @@ export function createEventKitCalendarReader(
   config: EventKitCalendarConfig,
   invoke = invokeEventKit,
 ): ICloudCalendarReader {
-  const sharing = new Map(config.calendars.map((selection) => [selection.calendarId, selection.share]));
   return async (range, signal) => {
     if (signal?.aborted) return unavailable;
+    let calendars = config.calendars;
+    if (config.sourceId !== undefined) {
+      // Reuse the authorized bundle: its list operation only exposes iCloud calendars.
+      const listing = (await invoke(config.application, { operation: 'list' }, signal)) as {
+        status?: string;
+        calendars?: { sourceId?: unknown; calendarId?: unknown }[];
+      } | null;
+      if (signal?.aborted || listing?.status !== 'available' || !Array.isArray(listing.calendars)) return unavailable;
+      const discovered = new Set<string>();
+      for (const item of listing.calendars) {
+        if (item?.sourceId === config.sourceId && typeof item.calendarId === 'string' && item.calendarId.trim())
+          discovered.add(item.calendarId);
+      }
+      calendars = [...discovered].map((calendarId) => ({ calendarId, sourceId: config.sourceId, share: config.share }));
+    }
+    if (!calendars?.length) return unavailable;
+    const sharing = new Map(calendars.map((selection) => [selection.calendarId, selection.share]));
     const response = (await invoke(
       config.application,
       {
         operation: 'read',
         startsAt: range.startsAt,
         endsAt: range.endsAt,
-        calendars: config.calendars,
+        calendars,
       },
       signal,
     )) as { status?: string; events?: Record<string, unknown>[] } | null;

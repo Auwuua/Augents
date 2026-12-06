@@ -68,8 +68,9 @@ import { startObservationHost } from './host.js';
 import { openObservationStore } from './store.js';
 import { loadObservationSettings } from '../../observations/preferences.js';
 import type { ICloudCalendarReader } from '../../observations/calendar.js';
+import { observationsConfig } from './config.js';
 
-it('uses the original DM and restores a protected private message only after a fresh quota read', async () => {
+it('keeps the original DM and quota scheduling when the Calendar file is malformed', async () => {
   vi.useFakeTimers();
   vi.setSystemTime(new Date('2026-12-04T04:00:00Z'));
   const store = openObservationStore(path.join(tests.root, 'observations.sqlite'));
@@ -113,16 +114,23 @@ it('uses the original DM and restores a protected private message only after a f
   const deliver = vi.fn(async () => 'offline-dm-receipt');
   const preferencesFile = path.join(tests.root, 'observations-settings.json');
   fs.writeFileSync(preferencesFile, '{"timezone":"America/Los_Angeles","prompts":{"day":"Synthetic daytime wording"}}');
-  const runtime = startObservationHost(
-    {
+  vi.stubEnv('NANOCLAW_DEPLOYMENT_ROOT', tests.root);
+  vi.stubEnv('NANOCLAW_OBSERVATIONS_CONFIG', 'observations-live.json');
+  vi.stubEnv('OBSERVATIONS_SLACK_WEBHOOK', '');
+  fs.writeFileSync(path.join(tests.root, '.env'), '');
+  fs.writeFileSync(path.join(tests.root, 'bad-calendar.json'), '{');
+  fs.writeFileSync(
+    path.join(tests.root, 'observations-live.json'),
+    JSON.stringify({
       target,
       sleepTypeIds: ['sleep'],
-      readSettings: loadObservationSettings(tests.root),
       quota: { minimumRemainingPercent: 2 },
-    },
-    { deliver },
-    new AbortController().signal,
+      calendarFile: 'bad-calendar.json',
+    }),
   );
+  const config = observationsConfig()!;
+  expect(config.calendar).toBeUndefined();
+  const runtime = startObservationHost(config, { deliver }, new AbortController().signal);
   try {
     await vi.advanceTimersByTimeAsync(1000);
     const message = tests.write.mock.calls[0]?.[2];
@@ -175,6 +183,7 @@ it('uses the original DM and restores a protected private message only after a f
     expect(tests.current).toHaveBeenCalledTimes(1);
   } finally {
     await runtime.stop();
+    vi.unstubAllEnvs();
     inbound.close();
     vi.useRealTimers();
     fs.rmSync(tests.root, { recursive: true, force: true });
