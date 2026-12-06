@@ -115,7 +115,13 @@ export function observationContactPrompt(row: MailboxEvent): string | undefined 
 
 export function observationInstructions(row: MailboxEvent, policy?: string) {
   const morning = morningObservation(row.id);
-  const custom = JSON.parse(row.content).reminderPrompt as string | undefined;
+  const content = JSON.parse(row.content);
+  const custom = content.reminderPrompt as string | undefined;
+  const calendar = content.contact?.payload?.appleCalendar;
+  const linkInstruction =
+    calendar?.status === 'busy' || calendar?.status === 'notBusy'
+      ? '\nShare a Calendar event information link only if the user explicitly asks for it.'
+      : '';
   const instruction =
     custom ??
     (morning
@@ -123,6 +129,7 @@ export function observationInstructions(row: MailboxEvent, policy?: string) {
       : policy?.trim() || DEFAULT_POLICY);
   return (
     instruction +
+    linkInstruction +
     '\nReturn only {"action":"send","text":"brief message"}' +
     (morning ? ' for this morning greeting.' : ' to send, or {"action":"skip"} to skip.')
   );

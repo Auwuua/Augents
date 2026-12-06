@@ -2,15 +2,23 @@ import { localClockMillis } from '../timezone.js';
 import { localContactTime, shortContactTime } from './contact.js';
 import type { ObservationPhase } from './event.js';
 
-type CalendarEvent =
-  | {
-      kind: 'timed';
-      startsAt: string;
-      endsAt: string;
-      availability?: 'busy' | 'free' | 'tentative';
-      sharedTitle?: string;
-    }
-  | { kind: 'allDay'; startsOn: string; endsOn: string; sharedTitle?: string };
+export interface CalendarMetadata {
+  sharedTitle?: string;
+  location?: string;
+  hasOnlineJoin?: true;
+  link?: string;
+}
+
+export type CalendarEvent = CalendarMetadata &
+  (
+    | {
+        kind: 'timed';
+        startsAt: string;
+        endsAt: string;
+        availability?: 'busy' | 'free' | 'tentative';
+      }
+    | { kind: 'allDay'; startsOn: string; endsOn: string }
+  );
 
 /** Return overlapping events in the authorized iCloud calendars for a half-open range. */
 export type ICloudCalendarReader = (
@@ -18,7 +26,7 @@ export type ICloudCalendarReader = (
   signal?: AbortSignal,
 ) => Promise<{ status: 'available'; events: readonly CalendarEvent[] } | { status: 'unavailable' }>;
 
-type AgendaEntry = { startsAt: string; endsAt: string; title?: string };
+type AgendaEntry = { startsAt: string; endsAt: string; title?: string } & Omit<CalendarMetadata, 'sharedTitle'>;
 export type AppleCalendarContact =
   | { status: 'unavailable' }
   | { status: 'busy' | 'notBusy'; today: AgendaEntry[] }
@@ -63,13 +71,19 @@ export async function readCalendarContact(
     const allDay: { date: string; entry: AgendaEntry }[] = [];
     for (const event of response.events) {
       const title = event.sharedTitle?.trim();
+      const metadata = {
+        ...(title && { title }),
+        ...(event.location && { location: event.location }),
+        ...(event.hasOnlineJoin === true && { hasOnlineJoin: true as const }),
+        ...(event.link && { link: event.link }),
+      };
       if (event.kind === 'allDay') {
         if (!validDate(event.startsOn) || !validDate(event.endsOn) || event.endsOn <= event.startsOn)
           return unavailable;
         if (event.startsOn <= today && event.endsOn > today) {
           allDay.push({
             date: event.startsOn,
-            entry: { startsAt: event.startsOn.slice(5), endsAt: event.endsOn.slice(5), ...(title && { title }) },
+            entry: { startsAt: event.startsOn.slice(5), endsAt: event.endsOn.slice(5), ...metadata },
           });
         }
       } else {
@@ -79,7 +93,7 @@ export async function readCalendarContact(
         const entry = {
           startsAt: shortContactTime(starts, timezone),
           endsAt: shortContactTime(ends, timezone),
-          ...(title && { title }),
+          ...metadata,
         };
         timed.push({ starts, ends, busy: event.availability === 'busy', entry });
       }

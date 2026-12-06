@@ -6,6 +6,7 @@ import { loadObservationSettings, type ObservationSettings } from '../../observa
 import { slackWebhook } from '../../observations/status.js';
 import { getDeploymentRoot } from '../../paths.js';
 import { log } from '../../log.js';
+import { parseEventKitCalendarConfig, type EventKitCalendarConfig } from '../../observations/eventkit-calendar.js';
 
 export interface ObservationsConfig {
   sleepTypeIds: readonly string[];
@@ -21,6 +22,7 @@ export interface ObservationsConfig {
   quota?: { minimumRemainingPercent: number; proxyHost?: string };
   leanCodex?: boolean;
   reminderPolicy?: string;
+  calendar?: EventKitCalendarConfig;
   slack?: { webhook: URL; labelsFile?: string };
 }
 let loaded: ObservationsConfig | null | undefined;
@@ -32,7 +34,17 @@ export function observationsConfig(): ObservationsConfig | null {
   if (!name) return (loaded = null);
   const root = getDeploymentRoot();
   const raw = JSON.parse(fs.readFileSync(path.resolve(root, name), 'utf8'));
-  const { target, timezone, sleepTypeIds, graceMinutes, quota, leanCodex, reminderPolicy, preferencesFile } = raw;
+  const {
+    target,
+    timezone,
+    sleepTypeIds,
+    graceMinutes,
+    quota,
+    leanCodex,
+    reminderPolicy,
+    preferencesFile,
+    calendarFile,
+  } = raw;
   if (
     !target ||
     [
@@ -51,6 +63,7 @@ export function observationsConfig(): ObservationsConfig | null {
     (graceMinutes !== undefined && (!Number.isFinite(graceMinutes) || graceMinutes < 0)) ||
     (leanCodex !== undefined && typeof leanCodex !== 'boolean') ||
     (preferencesFile !== undefined && (typeof preferencesFile !== 'string' || !preferencesFile.trim())) ||
+    (calendarFile !== undefined && (typeof calendarFile !== 'string' || !calendarFile.trim())) ||
     (reminderPolicy !== undefined &&
       (typeof reminderPolicy !== 'string' || !reminderPolicy.trim() || reminderPolicy.length > 2000))
   ) {
@@ -69,6 +82,7 @@ export function observationsConfig(): ObservationsConfig | null {
   }
   const webhook = process.env.OBSERVATIONS_SLACK_WEBHOOK ?? env.OBSERVATIONS_SLACK_WEBHOOK;
   const labelsFile = typeof raw.slackLabelsFile === 'string' && path.resolve(root, raw.slackLabelsFile);
+  const calendarPath = typeof calendarFile === 'string' ? path.resolve(root, calendarFile) : undefined;
   loaded = {
     target,
     sleepTypeIds,
@@ -78,6 +92,12 @@ export function observationsConfig(): ObservationsConfig | null {
     quota,
     leanCodex,
     reminderPolicy,
+    ...(calendarPath && {
+      calendar: parseEventKitCalendarConfig(
+        JSON.parse(fs.readFileSync(calendarPath, 'utf8')),
+        path.dirname(calendarPath),
+      ),
+    }),
     ...(webhook && { slack: { webhook: slackWebhook(webhook), ...(labelsFile && { labelsFile }) } }),
   };
   return loaded;

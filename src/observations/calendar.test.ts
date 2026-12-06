@@ -13,7 +13,7 @@ it('reports busy timed overlaps and the first timed event in the next 60 minutes
     availability: 'busy' as const,
     sharedTitle: '  Approved  ',
     title: 'Private original',
-    location: 'Private address',
+    rawLocation: 'Private address',
     url: 'https://example.invalid',
     notes: 'Private notes',
     attendees: ['private'],

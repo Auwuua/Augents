@@ -24,6 +24,7 @@ import { createDeploymentATLProvider } from '../../observations/index.js';
 import { checkObservations, liveWindow, MINUTE } from '../../observations/live-schedule.js';
 import { observationContact } from '../../observations/contact.js';
 import { readCalendarContact, type ICloudCalendarReader } from '../../observations/calendar.js';
+import { createEventKitCalendarReader } from '../../observations/eventkit-calendar.js';
 import { codexQuotaDecision, quotaNotice } from '../../observations/quota.js';
 import { createStatusFormatter, type StatusLabels } from '../../observations/status.js';
 import { requestWake } from '../../request-wake.js';
@@ -444,7 +445,9 @@ registerPostDeliveryHook((message, session) => {
 onHostStart(({ deliveryAdapter, signal }) => {
   const config = observationsConfig();
   if (config) {
-    runtime = startObservationHost(config, deliveryAdapter, signal);
+    const calendar =
+      config.calendar && process.platform === 'darwin' ? createEventKitCalendarReader(config.calendar) : undefined;
+    runtime = startObservationHost(config, deliveryAdapter, signal, calendar);
     setObservationDeliveryPolicy(runtime.authorize);
   }
 });

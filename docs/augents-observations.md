@@ -230,6 +230,9 @@ The existing `preferencesFile` option can point to a separate settings
 directory. If that directory has a legacy settings file, the Host copies
 its values into the new filename and uses the explicit legacy deployment
 timezone when the old file did not provide one. Keep the old file for rollback.
+MaiSpace's agreed local settings location is
+`Deployment/settings/observations-settings.json` outside the Git checkout.
+Set `preferencesFile` to that file when configuring its assembled Host.
 Installers and launch services start the regular Host with its deployment
 root. No settings filename needs to be embedded in the service definition.
 Set `morningStart`, `dayEnd` and `bedtimeStart` in local 24-hour time.
@@ -339,11 +342,25 @@ of the recorded interval, and keep wake-up and sync time separate.
 `appleCalendar.status` is `busy`, `notBusy` or `unavailable`. `busy` describes
 an ongoing timed event explicitly marked busy in a selected calendar. All-day,
 tentative and unmarked events are outside the busy rule. `notBusy` describes
-the selected calendars' schedule. Project only start and end values and short
-titles approved for sharing. Locations, links, attendees and notes stay in
-the calendar. Morning uses `today` as the agenda. Daytime uses the current
-busy list and the next relevant event. Until Calendar is connected, fixtures
-or an `unavailable` result provide the interface for daytime and morning.
+the selected calendars' schedule. Morning uses `today` as the agenda.
+Daytime uses the current busy list and the next relevant timed event.
+Until Calendar is connected, fixtures or an `unavailable` result provide
+the interface for daytime and morning.
+
+Calendar entries carry start and end values and may include a short title
+approved for sharing. The EventKit integration adds these optional fields,
+subject to the configured sharing scope:
+
+| Field | Value |
+| --- | --- |
+| `location` | A short venue name. Use the first non-blank line of the location after trimming. Omit it when the line looks like an address, coordinates, a URL, or cannot be identified as a venue name. |
+| `hasOnlineJoin` | `true` when the event URL or notes contain a recognized meeting join link. Omit it otherwise. |
+| `link` | The first clearly relevant public HTTP(S) event information link in the notes. Exclude meeting join, cancellation, rescheduling, login, credential-bearing and clearly restricted links. Inspect the note locally without fetching linked pages. |
+
+Show the information link to the user only on request. Keep original street
+addresses, coordinates, meeting links, notes, attendees, recurrence rules and
+alarms on the calendar side. A venue and an online join marker can coexist.
+They provide schedule context without determining attendance or travel.
 
 Query Calendar after ATL identifies a daytime candidate, or while admitting
 an actual morning wake. A busy or unavailable result reaches the model as
@@ -362,12 +379,36 @@ Daytime picks the first future timed event up to and including 60 minutes
 from the read. A timed event contributes to busy status if it is marked busy
 and in progress. Morning reads the local day's agenda.
 
-The default Host has no iCloud reader. The integration fixture supplies one
-after ATL and quota admission. A missing, failed or timed-out read produces
+The macOS reader uses EventKit with read-only operations and checks only the
+configured iCloud calendars. A missing, failed or timed-out read produces
 `unavailable` for the same eligible check. The Host gives a reader one second
 and the bedtime path makes no Calendar request.
 
+Build the executable bundle outside the Git checkout on macOS 14 or later.
+Use the same signed bundle for operator verification and the service. The
+service launches it through Launch Services under the logged-in Mac account.
+Apple requires Full Access to read events. Only the operator's explicit
+`authorize` call requests it. Normal reads with no grant return unavailable.
+The reader requires both the iCloud source ID and the selected calendar ID.
+The `share` list is per calendar and controls each optional field.
+
 ```sh
-pnpm exec vitest run src/observations/calendar.test.ts \
+app="/absolute/private/path/Augents Calendar Reader.app"
+bash scripts/build-eventkit-calendar.sh "$app"
+pnpm exec tsx scripts/observations-calendar.ts authorize "$app"
+pnpm exec tsx scripts/observations-calendar.ts list "$app"
+pnpm exec tsx scripts/observations-calendar.ts verify "/absolute/private/path/observations-calendar.json" 2026-12-04 America/Los_Angeles
+```
+
+Use the [Calendar configuration example](fixtures/observations-calendar.example.json)
+to record the operator's choices in a private file. The verify command outputs
+only times, availability and field-presence checks. Set `calendarFile` to
+that file's path in the formal Host integration JSON when enabling the reader.
+Relative bundle paths resolve from the Calendar config directory. The
+file-based process exchange uses an owner-only temporary directory and
+removes the request and response after reading.
+
+```sh
+pnpm exec vitest run src/observations/calendar.test.ts src/observations/eventkit-calendar.test.ts \
   src/observations/contact.test.ts src/modules/observations/host.test.ts
 ```

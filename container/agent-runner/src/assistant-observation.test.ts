@@ -39,7 +39,10 @@ test('an observation uses the existing continuation and one raw reply to the tru
     timezone: 'America/Los_Angeles',
     payload: {
       aTimeLogger: { status: 'idle', checkedAt: '12-04 08:29', lastSleepEndedAt: '12-04 08:14' },
-      appleCalendar: { status: 'unavailable' },
+      appleCalendar: {
+        status: 'notBusy',
+        today: [{ startsAt: '12-04 11:30', endsAt: '12-04 12:00', link: 'https://example.org/events/fixture' }],
+      },
     },
   };
   pending.run(
@@ -88,6 +91,7 @@ test('an observation uses the existing continuation and one raw reply to the tru
   expect(calls[1]?.prompt).not.toContain('What was the observation?');
   expect(calls[1]?.systemContext?.instructions).toContain('Synthetic morning wording');
   expect(calls[1]?.systemContext?.instructions).toContain('for this morning greeting');
+  expect(calls[1]?.systemContext?.instructions).toContain('only if the user explicitly asks');
   expect(calls[1]?.prompt).not.toContain('Synthetic morning wording');
   expect(calls[1]?.systemContext?.instructions).not.toContain('To skip');
   expect(calls[2]?.continuation).toBe('original-codex-thread');
