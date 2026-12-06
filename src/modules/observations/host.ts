@@ -25,6 +25,7 @@ import { checkObservations, liveWindow, MINUTE } from '../../observations/live-s
 import { observationContact } from '../../observations/contact.js';
 import { readCalendarContact, type ICloudCalendarReader } from '../../observations/calendar.js';
 import { createEventKitCalendarReader } from '../../observations/eventkit-calendar.js';
+import { observationEventTypes } from '../../observations/preferences.js';
 import { codexQuotaDecision, quotaNotice } from '../../observations/quota.js';
 import { createStatusFormatter, type StatusLabels } from '../../observations/status.js';
 import { requestWake } from '../../request-wake.js';
@@ -212,7 +213,7 @@ export function startObservationHost(
           state,
           readers,
           async (event) => {
-            const reminderPrompt = edited.prompts?.[event.phase];
+            const reminderPrompt = edited.prompts?.[observationEventTypes[event.phase]];
             const quota = await readQuota();
             if (quota.status !== 'available') {
               return {

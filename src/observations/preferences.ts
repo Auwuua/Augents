@@ -1,6 +1,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+export const observationEventTypes = {
+  morning: 'morningGreeting',
+  day: 'daytimeCheckIn',
+  bedtime: 'bedtimeCheckIn',
+} as const;
+
+type ObservationEventType = (typeof observationEventTypes)[keyof typeof observationEventTypes];
+const promptKeys: ReadonlySet<string> = new Set(Object.values(observationEventTypes));
+
 export interface ObservationTiming {
   morningStart: string;
   dayEnd: string;
@@ -13,7 +22,7 @@ export interface ObservationTiming {
 }
 
 export interface ObservationPreferences extends ObservationTiming {
-  prompts?: Partial<Record<'morning' | 'day' | 'bedtime', string>>;
+  prompts?: Partial<Record<ObservationEventType, string>>;
 }
 
 export interface ObservationSettings extends ObservationPreferences {
@@ -73,11 +82,7 @@ function parsePreferences(raw: string, fallback: ObservationTiming): Observation
         typeof prompts !== 'object' ||
         Array.isArray(prompts) ||
         Object.entries(prompts).some(
-          ([phase, value]) =>
-            (phase !== 'day' && phase !== 'morning' && phase !== 'bedtime') ||
-            typeof value !== 'string' ||
-            !value.trim() ||
-            value.length > 2000,
+          ([key, value]) => !promptKeys.has(key) || typeof value !== 'string' || !value.trim() || value.length > 2000,
         )))
   ) {
     throw new Error('Invalid Observations preferences');

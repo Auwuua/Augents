@@ -1,11 +1,6 @@
 import type { ObservationEvent } from './event.js';
 import type { AppleCalendarContact } from './calendar.js';
-
-const eventTypes = {
-  morning: 'morningGreeting',
-  day: 'daytimeCheckIn',
-  bedtime: 'bedtimeCheckIn',
-} as const;
+import { observationEventTypes } from './preferences.js';
 
 export function localContactTime(time: number | string, timezone: string): string {
   const fields = Object.fromEntries(
@@ -41,7 +36,7 @@ export function observationContact(
   return {
     source: 'augents-observations',
     event: 'contact',
-    eventType: eventTypes[event.phase],
+    eventType: observationEventTypes[event.phase],
     eventTime: localContactTime(submittedAt, timezone),
     timezone,
     payload: {

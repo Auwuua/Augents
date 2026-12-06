@@ -113,7 +113,10 @@ it('keeps the original DM and quota scheduling when the Calendar file is malform
   }));
   const deliver = vi.fn(async () => 'offline-dm-receipt');
   const preferencesFile = path.join(tests.root, 'observations-settings.json');
-  fs.writeFileSync(preferencesFile, '{"timezone":"America/Los_Angeles","prompts":{"day":"Synthetic daytime wording"}}');
+  fs.writeFileSync(
+    preferencesFile,
+    '{"timezone":"America/Los_Angeles","prompts":{"daytimeCheckIn":"Synthetic daytime wording"}}',
+  );
   vi.stubEnv('NANOCLAW_DEPLOYMENT_ROOT', tests.root);
   vi.stubEnv('NANOCLAW_OBSERVATIONS_CONFIG', 'observations-live.json');
   vi.stubEnv('OBSERVATIONS_SLACK_WEBHOOK', '');

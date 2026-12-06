@@ -244,8 +244,9 @@ the cutoff and the first bedtime check. Set
 `dayIntervalMinutes`, `morningIntervalMinutes` and `bedtimeIntervalMinutes`
 for regular checks in each phase. A check within `graceMinutes` is rescheduled
 to the activity's grace end plus `graceRecheckDelayMinutes`.
-`prompts` accepts separate instructions for `morning`, `day` and optionally
-`bedtime`. The Host reloads the file while running and retains the last valid
+`prompts` accepts optional instructions keyed by the contact `eventType`:
+`morningGreeting`, `daytimeCheckIn` and `bedtimeCheckIn`. The Host reloads the
+file while running and retains the last valid
 settings if an edit is incomplete. Regular intervals apply when the next check
 is scheduled. Morning greetings always request a message. In the other
 phases, the Augent uses the original DM context to decide whether to send or

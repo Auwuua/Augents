@@ -9,8 +9,8 @@
   "graceMinutes": 20,
   "graceRecheckDelayMinutes": 1,
   "prompts": {
-    "morning": "Send a brief morning greeting and ask how the user is doing.",
-    "day": "Briefly check on the user and encourage focus. Use the conversation to decide whether to send or skip.",
-    "bedtime": "The bedtime check found no running sleep timer. Use the conversation to decide whether to send a brief bedtime reminder."
+    "morningGreeting": "Send a brief morning greeting and ask how the user is doing.",
+    "daytimeCheckIn": "Briefly check on the user and encourage focus. Use the conversation to decide whether to send or skip.",
+    "bedtimeCheckIn": "The bedtime check found no running sleep timer. Use the conversation to decide whether to send a brief bedtime reminder."
   }
 }

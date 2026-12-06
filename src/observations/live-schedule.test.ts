@@ -17,7 +17,7 @@ it('migrates the selected timezone and hot-loads valid overrides with a Los Ange
   const legacy = path.join(folder, 'observation-settings.json');
   const invalid = vi.fn();
   const previous =
-    '{"morningStart":"08:30","dayEnd":"22:00","bedtimeStart":"22:45","graceRecheckDelayMinutes":5,"prompts":{"day":"Keep the wording"}}';
+    '{"morningStart":"08:30","dayEnd":"22:00","bedtimeStart":"22:45","graceRecheckDelayMinutes":5,"prompts":{"daytimeCheckIn":"Keep the wording"}}';
   try {
     expect(() => loadObservationSettings(folder)).toThrow('Missing Observations settings file');
     fs.writeFileSync(legacy, previous);
@@ -28,7 +28,7 @@ it('migrates the selected timezone and hot-loads valid overrides with a Los Ange
       dayEnd: '22:00',
       bedtimeStart: '22:45',
       graceRecheckDelayMinutes: 5,
-      prompts: { day: 'Keep the wording' },
+      prompts: { daytimeCheckIn: 'Keep the wording' },
     });
     expect(fs.readFileSync(legacy, 'utf8')).toBe(previous);
     const migrated = fs.readFileSync(file, 'utf8');
@@ -50,7 +50,8 @@ it('reloads valid settings and keeps the last valid edit through a partial save'
   const file = path.join(folder, 'observation-settings.json');
   const invalid = vi.fn();
   try {
-    fs.writeFileSync(file, '{"morningStart":"08:00","graceMinutes":20,"prompts":{"morning":"First"}}');
+    const prompts = { morningGreeting: 'Morning', daytimeCheckIn: 'Daytime', bedtimeCheckIn: 'Bedtime' };
+    fs.writeFileSync(file, JSON.stringify({ morningStart: '08:00', graceMinutes: 20, prompts }));
     const read = readObservationPreferences(file, { morningStart: '07:30', graceMinutes: 30 }, invalid);
     const first = read();
     expect(first).toMatchObject({
@@ -59,7 +60,7 @@ it('reloads valid settings and keeps the last valid edit through a partial save'
       dayEnd: '00:00',
       bedtimeStart: '00:15',
       graceMinutes: 20,
-      prompts: { morning: 'First' },
+      prompts,
     });
     fs.writeFileSync(file, '{"morningStart":');
     expect(read()).toBe(first);
@@ -67,7 +68,7 @@ it('reloads valid settings and keeps the last valid edit through a partial save'
     expect(invalid).toHaveBeenCalledTimes(1);
     fs.writeFileSync(
       file,
-      '{"morningStart":"08:15","dayEnd":"22:30","bedtimeStart":"23:15","graceMinutes":10,"prompts":{"day":"Updated"},"timezone":"Asia/Tokyo"}',
+      '{"morningStart":"08:15","dayEnd":"22:30","bedtimeStart":"23:15","graceMinutes":10,"prompts":{"daytimeCheckIn":"Updated"},"timezone":"Asia/Tokyo"}',
     );
     const revised = read();
     expect(revised).toMatchObject({
@@ -76,11 +77,13 @@ it('reloads valid settings and keeps the last valid edit through a partial save'
       dayEnd: '22:30',
       bedtimeStart: '23:15',
       graceMinutes: 10,
-      prompts: { day: 'Updated' },
+      prompts: { daytimeCheckIn: 'Updated' },
     });
     fs.writeFileSync(file, '{"morningStart":"08:15","dayEnd":"00:30","bedtimeStart":"23:15"}');
     expect(read()).toBe(revised);
     expect(invalid).toHaveBeenCalledTimes(2);
+    fs.writeFileSync(file, '{"prompts":{"day":"Old key"}}');
+    expect(read()).toBe(revised);
   } finally {
     fs.rmSync(folder, { recursive: true, force: true });
   }
