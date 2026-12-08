@@ -246,6 +246,17 @@ describe('composeGroupProjectDoc persona', () => {
     expect(doc).toContain('# Augent Instructions\n\n## Identity\n\nYou are an SDR agent.');
   });
 
+  it('keeps Persona and Augent Instructions as sibling headings when preformatted', async () => {
+    const ag = await seed('ag-split-instructions', 'split-instructions');
+    const instructions = '# Persona\n\n## Identity\n\nAn assistant.\n\n# Augent Instructions\n\nKeep useful notes.';
+    writePersona(ag.folder, instructions + '\n');
+
+    const doc = await compose(ag, { fileName: 'AGENTS.md', maxBytes: 100_000 });
+
+    expect(doc).toContain(`\n\n${instructions}\n\n# NanoClaw Runtime Contract\n`);
+    expect(doc.match(/^# Augent Instructions$/gm)).toHaveLength(1);
+  });
+
   // Compose runs on every spawn, so the second write matters as much as the
   // first: red if writeAtomic stops overwriting an existing document.
   it('overwrites the previous document rather than keeping it', async () => {

@@ -31,9 +31,12 @@ server. Codex qualifies the tool names with `mcp__augents__`.
 
 The deployment may select a Codex model, reasoning effort, and context window
 via `model_params` without changing the provider's compaction threshold.
-Standing instructions appear under `# Augent Instructions` before the
-NanoClaw runtime contract in the generated project document. Edit the
-deployment's source instructions, not the generated `AGENTS.md`; the Host
-rebuilds that document at runner startup. Feature-specific tool instructions
-are loaded separately. Keep live credentials, bindings, notes, and transcripts
-out of the Framework checkout.
+A deployment can combine `persona.md` and `augent-instructions.md` into
+`instructions.prepend.md`. When the combined text starts with `# Persona`
+and includes a top-level `# Augent Instructions`, both headings are kept
+before the NanoClaw runtime contract, without another wrapper. Older
+standing instructions still receive the `# Augent Instructions` wrapper.
+Edit the deployment's source files, not the generated `AGENTS.md`; the Host
+rebuilds it at runner startup. Feature-specific tool instructions load separately.
+Keep live credentials, bindings, notes, and transcripts out of the Framework
+checkout.

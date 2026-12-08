@@ -28,12 +28,13 @@ import { renderAugentsMemoryContract, renderDisabledMemoryContract } from './mem
 import { AGENT_RUNNER_SOURCE_DIR, SHARED_SKILLS_DIR, SOURCE_ROOT } from './paths.js';
 import type { AgentGroup } from './types.js';
 
-/** One `# <name>` block of the composed document. */
+/** One block of the composed document. */
 interface ProjectDocSection {
   /** Rendered as the heading, and what the size ladder names when it drops one. */
   name: string;
-  /** Section body, without the heading. */
+  /** Section body. Can include its own headings for preformatted instructions. */
   body: string;
+  preformatted?: boolean;
   /** Evicted first under `maxBytes`. */
   droppable: boolean;
 }
@@ -188,7 +189,11 @@ export async function composeGroupProjectDoc(
   // The group's standing instructions lead the document, and are never
   // droppable: a group whose persona is evicted stops being that group.
   const persona = readGroupPersona(groupDir);
-  if (persona) push('Augent Instructions', persona);
+  if (persona) {
+    const preformatted = /^# Persona[ \t]*\r?\n/.test(persona) &&
+      /^# Augent Instructions[ \t]*\r?$/m.test(persona);
+    sections.push({ name: 'Augent Instructions', body: persona, droppable: false, preformatted });
+  }
 
   const cliDisabled = configRow?.cli_scope === 'disabled';
   const legacySpec = spec.baseDocPath !== undefined;
@@ -256,7 +261,7 @@ export async function composeGroupProjectDoc(
 }
 
 function block(section: ProjectDocSection): string {
-  return `# ${section.name}\n\n${section.body}`;
+  return section.preformatted ? section.body : `# ${section.name}\n\n${section.body}`;
 }
 
 function render(sections: ProjectDocSection[]): string {
