@@ -1,0 +1,19 @@
+{
+  "AugentA": {
+    "name": "Assistant",
+    "enabled": true,
+    "provider": "codex",
+    "model_params": {
+      "model": "gpt-6.1-terra",
+      "reasoning_effort": "medium",
+      "context_window": 272000
+    },
+    "features": { "schedule_checkin": true, "augent_notes": true, "nanoclaw_memory": false, "self_awaken": true, "web_search": "provider" },
+    "instructions_dir": "augent-a"
+  },
+  "AugentB": {
+    "name": "Companion",
+    "enabled": false,
+    "features": { "schedule_checkin": false, "web_search": "provider" }
+  }
+}

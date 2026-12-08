@@ -49,6 +49,7 @@ import './modules/index.js';
 // accepts connections.
 import './cli/commands/index.js';
 import './cli/delivery-action.js';
+import './augent-notes-delivery.js';
 import { startCliServer, stopCliServer } from './cli/socket-server.js';
 
 import type { ChannelAdapter, ChannelSetup } from './channels/adapter.js';
@@ -174,7 +175,10 @@ async function main(): Promise<void> {
 
   // 6. Start registered host modules. Imports only registered callbacks; the
   // actual work begins here, after DB + delivery are ready and before polls.
-  if (observationsConfig()) await import('./modules/observations/host.js');
+  if (observationsConfig()) {
+    await import('./modules/observations/host.js');
+    if (process.env.NANOCLAW_SELF_WAKE === '1') await import('./modules/self-wake/host.js');
+  }
   await startHostModules({ db, deliveryAdapter, signal: hostAbortController.signal });
   releaseInbound();
 

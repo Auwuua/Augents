@@ -231,7 +231,7 @@ The existing `preferencesFile` option can point to a separate settings
 directory. If that directory has a legacy settings file, the Host copies
 its values into the new filename and uses the explicit legacy deployment
 timezone when it is valid and the old file did not provide one. Keep the old file for rollback.
-MaiSpace's agreed local settings location is
+For a deployment using the Augents directory layout, the settings file is
 `Deployment/settings/observations-settings.json` outside the Git checkout.
 Set `preferencesFile` to that file when configuring its assembled Host.
 Installers and launch services start the regular Host with its deployment
@@ -263,8 +263,11 @@ session after a fresh read at reset plus one minute. Unknown usage retries
 quietly. When an observation is held, the next evaluation reads ATL again.
 The OneCLI integration requires the local `curl` executable.
 
-Set `OBSERVATIONS_SLACK_WEBHOOK` in the deployment's private environment to
-enable the separate Slack status feed. Use a webhook already approved for
+Set `logFeed: true` in the live integration configuration and
+`OBSERVATIONS_SLACK_WEBHOOK` in the deployment's private environment to enable
+the separate Slack status feed. Missing or false `logFeed` disables Slack
+status messages without changing local records or agent reminders. Use a
+webhook already approved for
 the intended channel. Logs contain only short local dates, times, phase,
 state, decisions, next query, and delivery or skip results. `slackLabelsFile`
 is optional. It is reread at delivery time and accepts `phases`, `states`,
@@ -277,14 +280,11 @@ Slack wiring. Restarting the Host during an uncertain external send preserves
 the at-most-one attempt boundary. A send whose acknowledgement was lost is
 not reported as delivered.
 
-## Planned model-facing contact contract
+## Model-facing contact contract
 
 The Host projects this contract for new observations at the original DM
 handoff. A row already queued by an older Host can finish using its previous
-format and expiry. In project discussion,
-“ob module” refers to Augents Observations, and “管家 Lizz” refers to the existing
-Assistant Augent. The deployed Augent identity and Slack route retain their
-existing values.
+format and expiry. The deployed Augent identity and Slack route are unchanged.
 
 The deployment settings file is `observations-settings.json`. Its optional
 IANA `timezone` provides the time zone for scheduling and message formatting.
@@ -369,6 +369,12 @@ Query Calendar after ATL identifies a daytime candidate, or while admitting
 an actual morning wake. A busy or unavailable result reaches the model as
 context with the existing eligible wake. Preserve ATL scheduling, grace,
 morning eligibility and Codex quota protection at the existing Host boundary.
+
+If working notes are enabled and the note is nonempty, an actual morning
+wake also carries `payload.workingNote` with the latest Markdown `text` and
+the Host-set `updatedAt`. Daytime and bedtime wakes omit this field. A
+missing, empty, or unreadable note does not block morning delivery. See
+[Augent runtime features](augents-runtime.md) for the note tools.
 
 ### Calendar reader and fixture
 

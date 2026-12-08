@@ -16,7 +16,7 @@ Files sent to you arrive at **`/workspace/inbox/<message-id>/<filename>`**, and 
 
 `/workspace/inbox` is a real directory, separate from `/workspace/agent` and from any mount an operator has named "inbox".
 
-## Memory
+## NanoClaw Memory
 
 Use `ncl state list --kind memory` and `ncl state get --kind memory --key <key>` to read group memory as data. Use `--kind work_document` for ordinary group documents. To record a change, run `ncl state sources`, then `ncl state put` with the relevant source kind, source ID and expected revision. Run `ncl state help put` for the arguments and report success after the Host confirms the write.
 

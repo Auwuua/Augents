@@ -268,11 +268,21 @@ it('reads Calendar only for admitted candidates and keeps the same schedule and 
         observedAt: new Date().toISOString(),
         activity: { category: { id: 'sleep' }, startedAt: '2026-12-04T08:55:00Z', endedAt: '2026-12-04T15:20:00Z' },
       }));
+      const notePath = path.join(tests.root, 'working-note.json');
+      fs.writeFileSync(notePath, JSON.stringify({ text: 'Current weekend deadline', updatedAt: '2026-12-04T15:29:00Z' }));
+      vi.stubEnv('NANOCLAW_AUGENT_NOTES_FILE', notePath);
+      vi.stubEnv('NANOCLAW_AUGENT_NOTES_GROUP_ID', target.augentId);
+      vi.stubEnv('NANOCLAW_AUGENT_NOTES_SESSION_ID', target.sessionId);
       vi.setSystemTime(new Date('2026-12-04T15:30:00Z'));
       await vi.advanceTimersByTimeAsync(1000);
       expect(tests.wake).toHaveBeenCalledTimes(3);
       expect(reader).toHaveBeenCalledTimes(2);
       const morning = JSON.parse(tests.write.mock.calls[2]?.[2].content);
+      expect(morning.contact.payload.workingNote).toEqual({
+        text: 'Current weekend deadline', updatedAt: '2026-12-04T15:29:00Z',
+      });
+      expect(bedtime.contact.payload).not.toHaveProperty('workingNote');
+      expect(packet.contact.payload).not.toHaveProperty('workingNote');
       expect(morning.contact.eventType).toBe('morningGreeting');
       expect(morning.contact.payload.appleCalendar).toHaveProperty('status');
       return {

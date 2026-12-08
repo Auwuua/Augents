@@ -172,6 +172,49 @@ describe('composeSessionSpec', () => {
     expect(spec.containers[0].env.ANTHROPIC_AUTH_TOKEN).toBeUndefined();
   });
 
+  it('passes model parameters only to the selected Codex group', () => {
+    vi.stubEnv('NANOCLAW_MODEL_PARAMS_GROUP_ID', 'agent-1');
+    vi.stubEnv('NANOCLAW_CODEX_MODEL', 'gpt-6.1-terra');
+    vi.stubEnv('NANOCLAW_CODEX_REASONING_EFFORT', 'medium');
+    vi.stubEnv('NANOCLAW_CODEX_CONTEXT_WINDOW', '272000');
+    try {
+      const codexConfig = { ...containerConfig, provider: 'codex' };
+      expect(compose({ containerConfig: codexConfig }).containers[0].env).toMatchObject({
+        NANOCLAW_CODEX_MODEL: 'gpt-6.1-terra',
+        NANOCLAW_CODEX_REASONING_EFFORT: 'medium',
+        NANOCLAW_CODEX_CONTEXT_WINDOW: '272000',
+      });
+      expect(compose({ containerConfig: { ...containerConfig, provider: 'claude' } })
+        .containers[0].env.NANOCLAW_CODEX_CONTEXT_WINDOW).toBeUndefined();
+      vi.stubEnv('NANOCLAW_CODEX_CONTEXT_WINDOW', '');
+      expect(compose({ containerConfig: codexConfig }).containers[0].env.NANOCLAW_CODEX_CONTEXT_WINDOW).toBeUndefined();
+      vi.stubEnv('NANOCLAW_MODEL_PARAMS_GROUP_ID', 'agent-2');
+      expect(compose({ containerConfig: codexConfig }).containers[0].env.NANOCLAW_CODEX_MODEL).toBeUndefined();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('passes web search policy only to the selected Codex group', () => {
+    vi.stubEnv('NANOCLAW_WEB_SEARCH_BACKEND', 'off');
+    vi.stubEnv('NANOCLAW_WEB_SEARCH_GROUP_ID', 'agent-1');
+    try {
+      const codexConfig = { ...containerConfig, provider: 'codex' };
+      expect(compose({ containerConfig: codexConfig }).containers[0].env.NANOCLAW_WEB_SEARCH_BACKEND).toBe('off');
+      expect(compose({ containerConfig: { ...containerConfig, provider: 'claude' } })
+        .containers[0].env.NANOCLAW_WEB_SEARCH_BACKEND).toBeUndefined();
+      vi.stubEnv('NANOCLAW_WEB_SEARCH_BACKEND', 'nanoclaw');
+      expect(compose({ containerConfig: codexConfig }).containers[0].env.NANOCLAW_WEB_SEARCH_BACKEND).toBe('nanoclaw');
+      vi.stubEnv('NANOCLAW_WEB_SEARCH_BACKEND', 'nanoclaw-tavily');
+      expect(compose({ containerConfig: codexConfig }).containers[0].env.NANOCLAW_WEB_SEARCH_BACKEND).toBeUndefined();
+      vi.stubEnv('NANOCLAW_WEB_SEARCH_BACKEND', 'off');
+      vi.stubEnv('NANOCLAW_WEB_SEARCH_GROUP_ID', 'agent-2');
+      expect(compose({ containerConfig: codexConfig }).containers[0].env.NANOCLAW_WEB_SEARCH_BACKEND).toBeUndefined();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('passes non-secret mailbox environment on the composed lane', () => {
     expect(compose().containers[0].env.NANOCLAW_MAILBOX_BACKEND).toBe('sqlite');
   });

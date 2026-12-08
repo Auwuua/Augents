@@ -1,3 +1,4 @@
+import { morningAugentNote, type AugentNote } from '../../augent-notes.js';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -171,7 +172,7 @@ export function startObservationHost(
     );
   }
 
-  const timers = [
+  const timers = config.scheduleEnabled === false ? [] : [
     interval(
       'schedule',
       async () => {
@@ -241,6 +242,12 @@ export function startObservationHost(
               if (signal.aborted || !eventActive(event)) return 'wake_rejected_stale';
               store.reserve(event, address.session.id);
               const submittedAt = Date.now();
+              let workingNote: AugentNote | undefined;
+              try {
+                workingNote = morningAugentNote(event.phase, address.session.agent_group_id, address.session.id);
+              } catch {
+                log.warn('Observations working note unavailable');
+              }
               await writeSessionMessage(target.augentId, address.session.id, {
                 id,
                 kind: 'webhook',
@@ -252,7 +259,7 @@ export function startObservationHost(
                   event: 'contact',
                   payload: event,
                   submittedAt: new Date(submittedAt).toISOString(),
-                  contact: observationContact(event, submittedAt, edited.timezone, calendar),
+                  contact: observationContact(event, submittedAt, edited.timezone, calendar, workingNote),
                   reminderPrompt,
                 }),
               });

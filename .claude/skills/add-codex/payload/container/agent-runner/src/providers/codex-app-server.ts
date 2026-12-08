@@ -4,6 +4,7 @@ import { spawn, type ChildProcess } from 'child_process';
 import { createInterface, type Interface as ReadlineInterface } from 'readline';
 
 import type { McpServerConfig } from './types.js';
+import { codexWebSearchArgs } from '../web-search.js';
 
 // Cap Codex's project-doc loading (AGENTS.md). The host-side composer
 // (src/providers/codex-agents-md.ts) enforces the same cap at compose time —
@@ -120,6 +121,9 @@ const CODEX_ENV_ALLOWLIST = new Set([
   'https_proxy',
   'no_proxy',
   'CODEX_HOME',
+  'NANOCLAW_MEMORY_TOOLS',
+  'NANOCLAW_AUGENT_NOTES',
+  'NANOCLAW_SELF_WAKE',
 ]);
 
 export interface ThreadParams {
@@ -141,8 +145,13 @@ export interface TurnParams {
 export function spawnCodexAppServer(): AppServer {
   // NanoClaw generates the hook config and has no interactive user available
   // to approve hook trust inside the container.
-  const args = process.env.NANOCLAW_CODEX_LEAN === '1'
-    ? [...LEAN_CODEX_ARGS, ...CODEX_APP_SERVER_ARGS] : [...CODEX_APP_SERVER_ARGS];
+  const contextWindow = process.env.NANOCLAW_CODEX_CONTEXT_WINDOW;
+  const args = [
+    ...(contextWindow ? ['-c', `model_context_window=${contextWindow}`] : []),
+    ...(process.env.NANOCLAW_CODEX_LEAN === '1' ? LEAN_CODEX_ARGS : []),
+    ...codexWebSearchArgs(process.env.NANOCLAW_WEB_SEARCH_BACKEND),
+    ...CODEX_APP_SERVER_ARGS,
+  ];
   log(`Spawning: codex ${args.join(' ')}`);
 
   const proc = spawn('codex', args, {

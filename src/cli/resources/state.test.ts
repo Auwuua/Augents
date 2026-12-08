@@ -1,6 +1,7 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { closeDb, createAgentGroup, createSession, getDb, initTestDb, runMigrations } from '../../db/index.js';
+import { ensureContainerConfig, updateContainerConfigScalars } from '../../db/container-configs.js';
 import { recordManagedStateSource } from '../../modules/managed-state/sources.js';
 import type { Session } from '../../types.js';
 import { dispatch } from '../dispatch.js';
@@ -57,6 +58,32 @@ beforeEach(async () => {
 afterEach(closeDb);
 
 describe('managed state CLI', () => {
+  it('opens only the memory surface for the opted-in private session with CLI disabled', async () => {
+    for (const group of [groupA, groupB]) {
+      await ensureContainerConfig(group);
+      await updateContainerConfigScalars(group, { cli_scope: 'disabled' });
+    }
+    vi.stubEnv('NANOCLAW_MEMORY_GROUP_ID', groupA);
+    vi.stubEnv('NANOCLAW_MEMORY_SESSION_ID', agentA.sessionId);
+    try {
+      expect(await send('sources', {})).toMatchObject({ ok: true, data: [expect.objectContaining({ id: memory.source_id })] });
+      expect(await send('list', { kind: 'memory' })).toMatchObject({ ok: true, data: [] });
+      expect((await send('put', memory)).ok).toBe(false);
+      expect((await send('grant', { group: groupA, kind: 'memory' })).ok).toBe(false);
+      expect((await send('grant', { group: groupA, kind: 'memory' }, host)).ok).toBe(true);
+      expect((await send('put', memory)).ok).toBe(true);
+      expect(await send('get', { kind: 'memory', key: memory.key })).toMatchObject({ ok: true, data: { revision: 1 } });
+      expect(await send('put', { ...memory, expected_revision: 1, body: 'updated' }, agentA, 'update')).toMatchObject({ ok: true, data: { revision: 2 } });
+      expect((await send('list', { kind: 'work_document' })).ok).toBe(false);
+      expect((await send('list', { kind: 'memory', group: groupB })).ok).toBe(false);
+      expect((await send('list', { kind: 'memory' }, agentB)).ok).toBe(false);
+      expect((await send('list', { kind: 'memory' }, { ...agentA, sessionId: 'other' })).ok).toBe(false);
+      expect((await send('delete', { ...memory, expected_revision: 2 })).ok).toBe(false);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('deletes a current entry while preserving the historical version for the operator', async () => {
     await send('grant', { group: groupA, kind: 'memory' }, host);
     expect((await send('put', memory)).ok).toBe(true);

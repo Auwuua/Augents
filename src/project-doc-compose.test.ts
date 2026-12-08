@@ -237,13 +237,13 @@ describe('composeGroupProjectDoc corrupt skill selection', () => {
 describe('composeGroupProjectDoc persona', () => {
   it('leads the document, before the runtime contract', async () => {
     const ag = await seed('ag-persona', 'persona-group');
-    writePersona(ag.folder, 'You are an SDR agent.\n');
+    writePersona(ag.folder, '## Identity\n\nYou are an SDR agent.\n');
 
-    const doc = await compose(ag);
+    const doc = await compose(ag, { fileName: 'AGENTS.md' });
 
-    expect(doc.indexOf('# Persona')).toBeGreaterThan(-1);
-    expect(doc.indexOf('# Persona')).toBeLessThan(doc.indexOf('# NanoClaw Runtime Contract'));
-    expect(doc).toContain('You are an SDR agent.');
+    expect(doc.indexOf('# Augent Instructions')).toBeGreaterThan(-1);
+    expect(doc.indexOf('# Augent Instructions')).toBeLessThan(doc.indexOf('# NanoClaw Runtime Contract'));
+    expect(doc).toContain('# Augent Instructions\n\n## Identity\n\nYou are an SDR agent.');
   });
 
   // Compose runs on every spawn, so the second write matters as much as the
@@ -265,7 +265,7 @@ describe('composeGroupProjectDoc persona', () => {
 
     const doc = await compose(ag);
 
-    expect(doc).not.toContain('# Persona');
+    expect(doc).not.toContain('# Augent Instructions');
     expect(doc).toContain('# NanoClaw Runtime Contract');
   });
 });
@@ -313,6 +313,20 @@ describe('composeGroupProjectDoc cli_scope', () => {
     expect(doc).not.toContain('# NanoClaw Module: scheduling');
     expect(doc).not.toContain('# NanoClaw Module: cli');
     expect(doc).toContain('# NanoClaw Module: core');
+    expect(doc).not.toContain('## NanoClaw Memory');
+    expect(doc).not.toContain('`ncl state');
+    expect(doc).not.toContain('`memory_put`');
+
+    vi.stubEnv('NANOCLAW_MEMORY_GROUP_ID', ag.id);
+    try {
+      const optedIn = await compose(ag);
+      expect(optedIn).toContain('## NanoClaw Memory');
+      expect(optedIn).toContain('`memory_put`');
+      expect(optedIn).not.toContain('`ncl state');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+
   });
 });
 
@@ -450,4 +464,37 @@ describe('composeGroupProjectDoc size cap', () => {
     expect(log.warn).toHaveBeenCalled();
     expect(log.error).not.toHaveBeenCalled();
   });
+});
+
+it('only composes working-note instructions for the enabled group', async () => {
+  const augent = await seed('notes-enabled', 'notes-enabled');
+  const other = await seed('other-group', 'other-group');
+  vi.stubEnv('NANOCLAW_AUGENT_NOTES_GROUP_ID', augent.id);
+  vi.stubEnv('NANOCLAW_AUGENT_NOTES_SESSION_ID', 'session');
+  vi.stubEnv('NANOCLAW_AUGENT_NOTES_FILE', '/test/working-notes/AugentA.json');
+  try {
+    expect(await compose(augent)).toContain('working_note_patch');
+    expect(await compose(other)).not.toContain('working_note_patch');
+    vi.stubEnv('NANOCLAW_AUGENT_NOTES_FILE', '');
+    expect(await compose(augent)).not.toContain('working_note_patch');
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+it('loads scheduler tool instructions only for the enabled Augent', async () => {
+  const augent = await seed('scheduler-enabled', 'scheduler-enabled');
+  const other = await seed('scheduler-other', 'scheduler-other');
+  vi.stubEnv('NANOCLAW_SELF_WAKE_GROUP_ID', augent.id);
+  vi.stubEnv('NANOCLAW_SELF_WAKE', '1');
+  try {
+    const rendered = await compose(augent);
+    expect(rendered).toContain('NanoClaw Module: augents-scheduler');
+    expect(rendered).toContain('Call `schedule_wake`');
+    expect(await compose(other)).not.toContain('Call `schedule_wake`');
+    vi.stubEnv('NANOCLAW_SELF_WAKE', '');
+    expect(await compose(augent)).not.toContain('Call `schedule_wake`');
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });

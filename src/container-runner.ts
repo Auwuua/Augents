@@ -30,6 +30,8 @@ import { getAllContainerConfigs, getContainerConfig } from './db/container-confi
 import { updateContainerConfigScalars } from './db/container-configs.js';
 import { CONTAINER_RUNTIME_BIN } from './container-runtime.js';
 import { composeGroupProjectDoc, DEFAULT_PROJECT_DOC } from './project-doc-compose.js';
+import { augentNotesEnabled } from './augent-notes.js';
+import { hasAugentsMemoryTools } from './memory-tools-policy.js';
 import { getAgentGroup } from './db/agent-groups.js';
 import {
   getLiveHostInstance,
@@ -1469,9 +1471,25 @@ export function composeSessionSpec(input: ComposeSessionSpecInput): SessionSpec 
     TZ: containerConfig.timezone ?? TIMEZONE,
     ...mailboxEnvironment,
   };
+  if (resolveProviderName(session.agent_provider, containerConfig.provider) === 'codex' &&
+      session.agent_group_id === process.env.NANOCLAW_MODEL_PARAMS_GROUP_ID) {
+    for (const key of ['NANOCLAW_CODEX_MODEL', 'NANOCLAW_CODEX_REASONING_EFFORT', 'NANOCLAW_CODEX_CONTEXT_WINDOW']) {
+      const value = process.env[key];
+      if (value) env[key] = value;
+    }
+  }
+  if (augentNotesEnabled(session.agent_group_id, session.id)) env.NANOCLAW_AUGENT_NOTES = '1';
+  if (hasAugentsMemoryTools(session.agent_group_id, session.id)) env.NANOCLAW_MEMORY_TOOLS = '1';
+  const webSearch = process.env.NANOCLAW_WEB_SEARCH_BACKEND;
+  if (containerConfig.provider === 'codex' &&
+      session.agent_group_id === process.env.NANOCLAW_WEB_SEARCH_GROUP_ID &&
+      (webSearch === 'off' || webSearch === 'provider' || webSearch === 'nanoclaw')) {
+    env.NANOCLAW_WEB_SEARCH_BACKEND = webSearch;
+  }
   const observations = observationsConfig();
   if (observations && observations.target.sessionId === session.id &&
       observations.target.augentId === session.agent_group_id && containerConfig.provider === 'codex') {
+    if (process.env.NANOCLAW_SELF_WAKE === '1') env.NANOCLAW_SELF_WAKE = '1';
     if (observations.leanCodex) env.NANOCLAW_CODEX_LEAN = '1';
     if (observations.reminderPolicy) env.NANOCLAW_OBSERVATIONS_POLICY = observations.reminderPolicy;
   }

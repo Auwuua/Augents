@@ -6,7 +6,7 @@ import {
   markScriptSkipped,
   type MessageInRow,
 } from './db/messages-in.js';
-import { getUndeliveredMessages, writeMessageOut, type MessageOutRow } from './db/messages-out.js';
+import { getDeliveryStatus, getUndeliveredMessages, writeMessageOut, type MessageOutRow } from './db/messages-out.js';
 import { clearStaleProcessingAcks } from './db/container-state.js';
 import { resolveDestinationThread } from './db/session-routing.js';
 import { touchHeartbeat } from './heartbeat.js';
@@ -36,6 +36,9 @@ import {
   isObservation, morningObservation, observationBatch, opportunityFromId, parseObservationDecision,
   observationContactPrompt, observationInstructions, usableObservation,
 } from './assistant-observation.js';
+import {
+  isSelfAwaken, selfAwakenBatch, selfAwakenDecision, selfAwakenInstructions, selfAwakenPrompt, selfWakeKey,
+} from './self-awaken.js';
 import type { AgentProvider, AgentQuery, ProviderEvent, ProviderExchange } from './providers/types.js';
 import type { ProviderRuntimeContract } from './provider-contracts/registry.js';
 
@@ -131,7 +134,7 @@ export async function runPollLoop(config: PollLoopConfig): Promise<void> {
   while (true) {
     if (config.signal?.aborted) return;
     // Skip system messages — they're responses for MCP tools (e.g., ask_user_question)
-    const messages = observationBatch(getPendingMessages(isFirstPoll).filter((m) => m.kind !== 'system'));
+    const messages = selfAwakenBatch(observationBatch(getPendingMessages(isFirstPoll).filter((m) => m.kind !== 'system')));
     isFirstPoll = false;
     pollCount++;
 
@@ -166,6 +169,15 @@ export async function runPollLoop(config: PollLoopConfig): Promise<void> {
     if (observation && !usableObservation(messages[0]!)) {
       markCompleted(ids);
       log('Expired or invalid Assistant observation skipped');
+      continue;
+    }
+
+    const selfAwaken = messages.length === 1 && isSelfAwaken(messages[0]!);
+    const scheduledPrompt = selfAwaken && process.env.NANOCLAW_SELF_WAKE === '1'
+      ? selfAwakenPrompt(messages[0]!) : undefined;
+    if (selfAwaken && !scheduledPrompt) {
+      markCompleted(ids);
+      log('Expired, invalid, or disabled self-awaken event skipped');
       continue;
     }
 
@@ -245,7 +257,7 @@ export async function runPollLoop(config: PollLoopConfig): Promise<void> {
 
     // Format messages: passthrough commands get raw text (only if the
     // provider natively handles slash commands), others get XML.
-    const prompt = (observation ? observationContactPrompt(messages[0]!) : undefined) ??
+    const prompt = scheduledPrompt ?? (observation ? observationContactPrompt(messages[0]!) : undefined) ??
       formatMessagesWithCommands(keep, nativeSlashCommands, config.providerName);
 
     log(`Processing ${keep.length} message(s), kinds: ${[...new Set(keep.map((m) => m.kind))].join(',')}`);
@@ -257,7 +269,9 @@ export async function runPollLoop(config: PollLoopConfig): Promise<void> {
       systemContext: observation
         ? { instructions: [config.systemContext?.instructions, observationInstructions(messages[0]!, process.env.NANOCLAW_OBSERVATIONS_POLICY)]
             .filter(Boolean).join('\n\n') }
-        : config.systemContext,
+        : selfAwaken
+          ? { instructions: [config.systemContext?.instructions, selfAwakenInstructions].filter(Boolean).join('\n\n') }
+          : config.systemContext,
     });
     // Process the query while concurrently polling for new messages
     const skippedSet = new Set(skipped.map((s) => s.id));
@@ -486,7 +500,8 @@ export async function processQuery(
     void (async () => {
       try {
         const pending = getPendingMessages();
-        if (opportunityFromId(routing.inReplyTo) || pending.some(isObservation)) {
+        if (opportunityFromId(routing.inReplyTo) || selfWakeKey(routing.inReplyTo) ||
+            pending.some(m => isObservation(m) || isSelfAwaken(m))) {
           // Finish the current response before giving the Host observation
           // its own turn in the same continuation. Never steer a user turn.
           drainingForObservation = true;
@@ -604,7 +619,7 @@ export async function processQuery(
 
   try {
     for await (const event of query.events) {
-      handleEvent(event, routing);
+      if (!selfWakeKey(routing.inReplyTo) || event.type !== 'result') handleEvent(event, routing);
       touchHeartbeat();
 
       if (event.type === 'init') {
@@ -624,7 +639,7 @@ export async function processQuery(
         // provider contract: for a provider that does not declare mid-turn
         // delivery the result stays the only delivery door, so a stray text
         // event must not open a second one.
-        if (midTurnCompleteDelivery) {
+        if (midTurnCompleteDelivery && !selfWakeKey(routing.inReplyTo)) {
           const scan = await deliverMidTurnBlocks(event.text, routing, turnStartSeq, midTurnTail, nudgedWindow);
           midTurnSent += scan.delivered;
           midTurnReplied += scan.replied;
@@ -662,6 +677,36 @@ export async function processQuery(
             result: resultText,
             continuation: queryContinuation ?? initialContinuation,
             status: completed ? 'completed' : 'undelivered',
+          });
+          answering = false;
+          query.end();
+          continue;
+        }
+        const wakeKey = selfWakeKey(routing.inReplyTo);
+        if (wakeKey) {
+          const resultText = event.text ?? '';
+          const decision = !event.isError && selfAwakenDecision(resultText);
+          const id = 'self-awaken-reply:' + wakeKey;
+          if (decision && decision.action === 'send' && routing.channelType === 'slack' &&
+              routing.platformId && routing.threadId === null &&
+              !getDeliveryStatus(id) && !getUndeliveredMessages().some(row => row.id === id) &&
+              !chatRowsInWindow(turnStartSeq).some(row => row.platform_id === routing.platformId)) {
+            await writeMessageOut({
+              id,
+              in_reply_to: routing.inReplyTo,
+              kind: 'chat',
+              platform_id: routing.platformId,
+              channel_type: routing.channelType,
+              thread_id: null,
+              content: JSON.stringify({ text: decision.text }),
+            });
+          }
+          markCompleted(initialBatchIds);
+          notifyExchangeComplete(onExchangeComplete, {
+            prompt: archivePrompts.shift() ?? initialPrompt,
+            result: resultText,
+            continuation: queryContinuation ?? initialContinuation,
+            status: event.isError ? 'error' : decision ? 'completed' : 'undelivered',
           });
           answering = false;
           query.end();
@@ -861,7 +906,7 @@ function handleEvent(event: ProviderEvent, _routing: RoutingContext): void {
  * self-addressed failure chain stops after one notice.
  */
 function sendsFailureNotice(routing: RoutingContext): boolean {
-  return !routing.taskRun && !!routing.platformId && !!routing.channelType && !routing.failureNoticeWake;
+  return !routing.taskRun && !!routing.platformId && !!routing.channelType && !routing.failureNoticeWake && !selfWakeKey(routing.inReplyTo);
 }
 
 /** Send the dedicated provider error or a generic failure notice. */

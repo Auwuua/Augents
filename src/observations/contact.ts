@@ -1,3 +1,4 @@
+import type { AugentNote } from '../augent-notes.js';
 import type { ObservationEvent } from './event.js';
 import type { AppleCalendarContact } from './calendar.js';
 import { observationEventTypes } from './preferences.js';
@@ -31,6 +32,7 @@ export function observationContact(
   submittedAt: number,
   timezone: string,
   calendar?: AppleCalendarContact,
+  workingNote?: AugentNote,
 ) {
   const ended = event.endedAt && shortContactTime(event.endedAt, timezone);
   return {
@@ -50,6 +52,7 @@ export function observationContact(
           }),
         ...(ended && event.phase === 'morning' && { lastSleepEndedAt: ended }),
       },
+      ...(event.phase === 'morning' && workingNote && { workingNote }),
       ...(event.phase !== 'bedtime' && { appleCalendar: calendar ?? { status: 'unavailable' } }),
     },
   };

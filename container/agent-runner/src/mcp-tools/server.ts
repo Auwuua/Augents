@@ -124,8 +124,9 @@ export function extendTool(name: string, extension: ToolExtension): void {
 
 export function createMcpServer(
   run: <T>(action: () => T | Promise<T>) => Promise<T> = async (action) => action(),
+  name = 'nanoclaw',
 ): Server {
-  const server = new Server({ name: 'nanoclaw', version: '2.0.0' }, { capabilities: { tools: {} } });
+  const server = new Server({ name, version: '2.0.0' }, { capabilities: { tools: {} } });
 
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
     tools: allTools.map((t) => t.tool),
@@ -144,8 +145,9 @@ export function createMcpServer(
 
 export async function startMcpServer(
   run: <T>(action: () => T | Promise<T>) => Promise<T> = async (action) => action(),
+  name = 'nanoclaw',
 ): Promise<void> {
-  const server = createMcpServer(run);
+  const server = createMcpServer(run, name);
   const transport = new StdioServerTransport();
   await server.connect(transport);
   log(`MCP server started with ${allTools.length} tools: ${allTools.map((t) => t.tool.name).join(', ')}`);

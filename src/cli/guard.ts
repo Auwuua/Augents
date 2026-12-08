@@ -18,6 +18,7 @@
 import { getContainerConfig } from '../db/container-configs.js';
 import { ALLOW, DENY, HOLD, type GuardedActionSpec, type GuardInput } from '../guard/index.js';
 import { normalizeArgs } from './args.js';
+import { hasAugentsMemoryTools, isNarrowMemoryCommand } from '../memory-tools-policy.js';
 import { GROUP_SCOPE_RESOURCES, type CommandDef } from './registry.js';
 
 const GROUP_WIRING_COMMANDS = new Set(['wirings-get', 'wirings-update']);
@@ -70,6 +71,9 @@ async function commandDecide(cmd: CommandDef, input: GuardInput) {
   const cliScope = (await getContainerConfig(actor.agentGroupId))?.cli_scope ?? 'group';
 
   if (cliScope === 'disabled') {
+    if (hasAugentsMemoryTools(actor.agentGroupId, actor.sessionId) && isNarrowMemoryCommand(cmd.name, args)) {
+      return ALLOW('managed memory tools for this explicitly enabled private session');
+    }
     return DENY('CLI access is disabled for this agent group.');
   }
 

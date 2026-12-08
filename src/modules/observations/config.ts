@@ -11,6 +11,7 @@ import { parseEventKitCalendarConfig, type EventKitCalendarConfig } from '../../
 export interface ObservationsConfig {
   sleepTypeIds: readonly string[];
   readSettings: () => ObservationSettings;
+  scheduleEnabled?: boolean;
   target: {
     augentId: string;
     messagingGroupId: string;
@@ -59,6 +60,8 @@ export function observationsConfig(): ObservationsConfig | null {
     reminderPolicy,
     preferencesFile,
     calendarFile,
+    logFeed,
+    scheduleEnabled,
   } = raw;
   if (
     !target ||
@@ -76,6 +79,8 @@ export function observationsConfig(): ObservationsConfig | null {
     !sleepTypeIds.length ||
     sleepTypeIds.some((id) => typeof id !== 'string' || !id.trim()) ||
     (graceMinutes !== undefined && (!Number.isFinite(graceMinutes) || graceMinutes < 0)) ||
+    (scheduleEnabled !== undefined && typeof scheduleEnabled !== 'boolean') ||
+    (logFeed !== undefined && typeof logFeed !== 'boolean') ||
     (leanCodex !== undefined && typeof leanCodex !== 'boolean') ||
     (preferencesFile !== undefined && (typeof preferencesFile !== 'string' || !preferencesFile.trim())) ||
     (reminderPolicy !== undefined &&
@@ -94,12 +99,15 @@ export function observationsConfig(): ObservationsConfig | null {
   ) {
     throw new Error('Invalid Observations Codex quota configuration.');
   }
-  const webhook = process.env.OBSERVATIONS_SLACK_WEBHOOK ?? env.OBSERVATIONS_SLACK_WEBHOOK;
+  const webhook = logFeed === true
+    ? (process.env.OBSERVATIONS_SLACK_WEBHOOK ?? env.OBSERVATIONS_SLACK_WEBHOOK)
+    : undefined;
   const labelsFile = typeof raw.slackLabelsFile === 'string' && path.resolve(root, raw.slackLabelsFile);
   const calendar = calendarConfig(root, calendarFile);
   loaded = {
     target,
     sleepTypeIds,
+    scheduleEnabled,
     readSettings: loadObservationSettings(root, { preferencesFile, legacyTimezone: timezone, graceMinutes }, () =>
       log.warn('Invalid observations-settings.json; using last valid settings'),
     ),

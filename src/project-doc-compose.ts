@@ -9,7 +9,7 @@
  * imports at symlinks under `/app`; a Claude Code update then gated imports
  * resolving outside the project directory behind an approval a headless
  * container cannot give, and eight of nine sections silently stopped arriving.
- * `project-doc-compose.test.ts` ("emits no @ import lines") goes red if it
+ * `project-doc-compose.test.ts` ("emits no @import lines") goes red if it
  * returns.
  *
  * Runs on every container start, so editing a source still reaches every agent
@@ -19,10 +19,12 @@ import { randomUUID } from 'crypto';
 import fs from 'fs';
 import path from 'path';
 
+import { augentNotesEnabled } from './augent-notes.js';
 import { parseSkillSelection, sanitizeStoredMcpServers } from './container-config.js';
 import { getContainerConfig } from './db/container-configs.js';
 import { readGroupPersona } from './group-persona.js';
 import { log } from './log.js';
+import { renderAugentsMemoryContract, renderDisabledMemoryContract } from './memory-tools-policy.js';
 import { AGENT_RUNNER_SOURCE_DIR, SHARED_SKILLS_DIR, SOURCE_ROOT } from './paths.js';
 import type { AgentGroup } from './types.js';
 
@@ -147,7 +149,7 @@ export const DEFAULT_PROJECT_DOC: ProjectDocSpec = {
 // `project-doc-compose.test.ts` ("starts with the composed-at-spawn marker")
 // goes red if it moves.
 const COMPOSED_HEADER =
-  '<!-- Composed at spawn - do not edit. Standing instructions: instructions.prepend.md. Memory: ncl state. -->';
+  '<!-- Composed at spawn - do not edit. Standing instructions: instructions.prepend.md. -->';
 
 const BASE_DOC_SECTION = 'NanoClaw Runtime Contract';
 
@@ -186,12 +188,16 @@ export async function composeGroupProjectDoc(
   // The group's standing instructions lead the document, and are never
   // droppable: a group whose persona is evicted stops being that group.
   const persona = readGroupPersona(groupDir);
-  if (persona) push('Persona', persona);
+  if (persona) push('Augent Instructions', persona);
 
+  const cliDisabled = configRow?.cli_scope === 'disabled';
   const legacySpec = spec.baseDocPath !== undefined;
   const baseDoc = path.resolve(SOURCE_ROOT, spec.baseDocPath ?? BASE_INSTRUCTIONS_PATH);
   if (fs.existsSync(baseDoc)) {
-    const template = fs.readFileSync(baseDoc, 'utf-8');
+    const canonical = fs.readFileSync(baseDoc, 'utf-8');
+    const template = group.id === process.env.NANOCLAW_MEMORY_GROUP_ID && !legacySpec
+      ? renderAugentsMemoryContract(canonical)
+      : cliDisabled && !legacySpec ? renderDisabledMemoryContract(canonical) : canonical;
     push(BASE_DOC_SECTION, legacySpec ? template : renderBaseInstructions(template, spec.instructions));
   } else {
     // Tolerated (a partial checkout has no template yet) but never silent:
@@ -211,13 +217,15 @@ export async function composeGroupProjectDoc(
 
   // Module instructions — every MCP/CLI module shipping a sibling
   // `<name>.instructions.md`, describing how to use that module's tools.
-  const cliDisabled = configRow?.cli_scope === 'disabled';
   const mcpToolsHostDir = path.join(AGENT_RUNNER_SOURCE_DIR, 'mcp-tools');
   if (fs.existsSync(mcpToolsHostDir)) {
     for (const entry of fs.readdirSync(mcpToolsHostDir).sort()) {
       const match = entry.match(/^(.+)\.instructions\.md$/);
       if (!match) continue;
       const moduleName = match[1];
+      if (moduleName === 'augents-scheduler' &&
+          (process.env.NANOCLAW_SELF_WAKE !== '1' || group.id !== process.env.NANOCLAW_SELF_WAKE_GROUP_ID)) continue;
+      if (moduleName === 'augent-notes' && !augentNotesEnabled(group.id)) continue;
       if (cliDisabled && NCL_DEPENDENT_MODULES.has(moduleName)) continue;
       push(`NanoClaw Module: ${moduleName}`, fs.readFileSync(path.join(mcpToolsHostDir, entry), 'utf-8'), true);
     }

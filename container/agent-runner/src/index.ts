@@ -4,7 +4,7 @@
  * Runs inside a container. All message IO goes through the registered mailbox.
  *
  * Config is read from /workspace/agent/container.json (mounted RO).
- * Only TZ and gateway networking vars come from env.
+ * The host also passes TZ, gateway networking and web search policy via env.
  *
  * Mount structure:
  *   /workspace/
@@ -25,6 +25,7 @@ import { fileURLToPath } from 'url';
 
 import { trustGatewayCaForChromium } from './browser-trust.js';
 import { loadConfig } from './config.js';
+import { selectWebSearchServers } from './web-search.js';
 import { buildSystemPromptAddendum } from './destinations.js';
 import { getTaskSeriesId } from './db/session-routing.js';
 import { MEMORY_SESSION_HOOK } from './memory/session-hook.js';
@@ -42,7 +43,7 @@ import { createProvider } from './providers/factory.js';
 import { getProviderRuntimeContract, requireProviderName } from './providers/provider-registry.js';
 import { resolvePluginServer } from './plugin-mcp.js';
 import { registerProviderMemorySessionHook } from './provider-contracts/realize.js';
-import type { McpServerConfig } from './providers/types.js';
+import { builtInMcpServers } from './mcp-tools/built-in-servers.js';
 import { runPollLoop } from './poll-loop.js';
 
 function log(msg: string): void {
@@ -91,20 +92,17 @@ async function main(): Promise<void> {
     }
   }
 
-  // MCP server path — bun runs TS directly; no tsc build step in-image.
-  const __dirname = path.dirname(fileURLToPath(import.meta.url));
-  const mcpServerPath = path.join(__dirname, 'mcp-tools', 'index.ts');
+  // The built-in servers run in the same container as independent stdio processes.
+  const sourceDir = path.dirname(fileURLToPath(import.meta.url));
+  const mcpServers = builtInMcpServers(sourceDir, process.env);
 
-  // Build MCP servers config: nanoclaw built-in + any from container.json
-  const mcpServers: Record<string, McpServerConfig> = {
-    nanoclaw: {
-      command: 'bun',
-      args: ['run', mcpServerPath],
-      env: {},
-    },
-  };
-
-  for (const [name, serverConfig] of Object.entries(config.mcpServers)) {
+  for (const [name, serverConfig] of Object.entries(
+    selectWebSearchServers(config.mcpServers, process.env.NANOCLAW_WEB_SEARCH_BACKEND),
+  )) {
+    if (name === 'augents') {
+      log('Ignoring a configured MCP server with the reserved name augents');
+      continue;
+    }
     // Plugin-shipped servers get ${PLUGIN_ROOT}/${PLUGIN_DATA} expansion and
     // the two injected env vars; everything else passes through untouched.
     mcpServers[name] = resolvePluginServer(serverConfig);
@@ -120,8 +118,8 @@ async function main(): Promise<void> {
     mcpServers,
     env: { ...process.env },
     additionalDirectories: additionalDirectories.length > 0 ? additionalDirectories : undefined,
-    model: config.model,
-    effort: config.effort,
+    model: providerName === 'codex' ? process.env.NANOCLAW_CODEX_MODEL || config.model : config.model,
+    effort: providerName === 'codex' ? process.env.NANOCLAW_CODEX_REASONING_EFFORT || config.effort : config.effort,
     speed: config.speed,
   });
   registerProviderMemorySessionHook(providerName, provider, MEMORY_SESSION_HOOK);
