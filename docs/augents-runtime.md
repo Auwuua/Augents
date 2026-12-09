@@ -76,3 +76,18 @@ can restore it immediately or during the seven-day hold, without overwriting
 a replacement. Host maintenance purges expired entries without following
 symlink targets. The queue persists across restarts; no shell, visible Trash,
 or model-callable permanent-delete tool is exposed.
+
+## Optional Augent aTimeLogger tools
+
+Install the pinned Host bridge with `npm ci --ignore-scripts --prefix src/atl-mcp-bridge`.
+The private launcher opts in for a single stable group/session. The Host uses
+`ATL_TOKEN` from the deployment environment file; the runner and model never
+receive the credential. The Augents MCP exposes four upstream read tools and
+`log_interval`, the only write tool. The Host rechecks the list and original
+private session and claims write request IDs before forwarding so delivery
+retries cannot repeat a write. No scheduled ATL checks are added by this feature.
+
+`get_goal_progress` adds a read-only Host call on the same MCP. It defaults to
+`this_week` and also accepts `last_week`. Monday–Sunday is computed in the
+deployment timezone; historical statistics use current goal definitions.
+Unsupported goal filters and unavailable statistics are not replaced with zeros.

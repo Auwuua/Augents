@@ -78,3 +78,11 @@ test('both switches off: real filesystem server only sees an empty read-only roo
     expect((await client.listTools()).tools.map(t => t.name)).not.toContain('write_file');
   } finally { await client.close(); }
 });
+
+test('Augent ATL registers exactly its six approved tools, opt-in only', async () => {
+  const enabled = builtInMcpServers(src, { NANOCLAW_AUGENT_ATL: '1' });
+  expect((await catalog(enabled.augents!)).tools).toEqual([
+    'get_current_status', 'get_goal_progress', 'list_activity_types', 'list_intervals', 'log_interval', 'time_report',
+  ]);
+  expect((await catalog(enabled.nanoclaw!)).tools).not.toContain('log_interval');
+});

@@ -63,8 +63,8 @@ export async function originalDM(target: ObservationsConfig['target']) {
   if (
     wirings.length !== 1 ||
     wirings[0].agent_group_id !== target.augentId ||
-    wirings[0].session_mode !== 'shared' ||
-    wirings[0].threads === 1
+    // The original DM stays one shared session even when Slack sub-threads are enabled.
+    wirings[0].session_mode !== 'shared'
   )
     return;
   const provider = await getContainerConfig(target.augentId);

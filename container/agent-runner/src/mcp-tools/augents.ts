@@ -1,5 +1,6 @@
 /** Augents is a separate stdio server; native NanoClaw tools are not imported here. */
 import './augent-notes.js';
+import './augent-atl.js';
 import './augent-scheduler.js';
 import './augent-workspace.js';
 import '../mailbox/compose.js';

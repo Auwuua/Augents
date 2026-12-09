@@ -1,0 +1,262 @@
+[
+  {
+    "name": "list_activity_types",
+    "title": "Activity types",
+    "description": "List the user's activity types as a tree (groups contain children): names plus internal ids, and each type's color and icon name as the apps show them. Use the names when talking to the user; use the ids for exact targeting in other tools.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "include_archived": {
+          "type": "boolean",
+          "description": "Include archived types (default false)"
+        }
+      },
+      "additionalProperties": false,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "get_current_status",
+    "title": "Current status",
+    "description": "Show currently running or paused activities with elapsed time.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "timezone": {
+          "type": "string",
+          "description": "IANA timezone for displayed times (default: user's timezone)"
+        }
+      },
+      "additionalProperties": false,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "log_interval",
+    "title": "Log time entry",
+    "description": "Retroactively log a completed time entry for an activity type. Times are wall-clock in the user's timezone, format \"yyyy-MM-dd HH:mm\".",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "type_name": {
+          "type": "string",
+          "description": "Activity type name"
+        },
+        "type_id": {
+          "type": "string",
+          "description": "Exact activity type id from list_activity_types (internal — never show ids to the user)"
+        },
+        "from": {
+          "type": "string",
+          "description": "Start, e.g. \"2026-07-09 09:00\""
+        },
+        "to": {
+          "type": "string",
+          "description": "End, e.g. \"2026-07-09 11:30\""
+        },
+        "comment": {
+          "type": "string"
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "timezone": {
+          "type": "string",
+          "description": "IANA timezone the times are given in (default: user's timezone)"
+        }
+      },
+      "required": [
+        "from",
+        "to"
+      ],
+      "additionalProperties": false,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "time_report",
+    "title": "Time report",
+    "description": "Aggregated time statistics per activity type for a date range. Returns overall totals plus per-DAY/WEEK/MONTH buckets, and each type's color and icon name.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "period": {
+          "type": "string",
+          "enum": [
+            "today",
+            "yesterday",
+            "this_week",
+            "last_week",
+            "this_month",
+            "last_month",
+            "last_7_days",
+            "last_30_days"
+          ],
+          "description": "Named period; alternative to explicit from/to"
+        },
+        "from": {
+          "type": "string",
+          "description": "Start date yyyy-MM-dd (use with `to`)"
+        },
+        "to": {
+          "type": "string",
+          "description": "End date yyyy-MM-dd, inclusive"
+        },
+        "type_names": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Filter to these activity type names (groups allowed)"
+        },
+        "type_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Filter to these exact activity type ids (internal — never show ids to the user)"
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Filter to these tags"
+        },
+        "timezone": {
+          "type": "string",
+          "description": "IANA timezone (default: user's timezone)"
+        },
+        "group_by": {
+          "type": "string",
+          "enum": [
+            "DAY",
+            "WEEK",
+            "MONTH"
+          ],
+          "description": "Bucket size for the periods breakdown (default DAY)"
+        }
+      },
+      "additionalProperties": false,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "list_intervals",
+    "title": "Time entries",
+    "description": "List raw time entries (intervals) grouped by day for a date range (max 100 days). Paged by day — use `page` for older days.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "period": {
+          "type": "string",
+          "enum": [
+            "today",
+            "yesterday",
+            "this_week",
+            "last_week",
+            "this_month",
+            "last_month",
+            "last_7_days",
+            "last_30_days"
+          ],
+          "description": "Named period; alternative to explicit from/to"
+        },
+        "from": {
+          "type": "string",
+          "description": "Start date yyyy-MM-dd (use with `to`)"
+        },
+        "to": {
+          "type": "string",
+          "description": "End date yyyy-MM-dd, inclusive"
+        },
+        "type_names": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Filter to these activity type names (groups allowed)"
+        },
+        "type_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Filter to these exact activity type ids (internal — never show ids to the user)"
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Filter to these tags"
+        },
+        "timezone": {
+          "type": "string",
+          "description": "IANA timezone (default: user's timezone)"
+        },
+        "page": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Page number, 0-based (default 0)"
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50,
+          "description": "Days per page (default 20, max 50)"
+        }
+      },
+      "additionalProperties": false,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  }
+]

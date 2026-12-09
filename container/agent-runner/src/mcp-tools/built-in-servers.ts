@@ -12,7 +12,7 @@ export function builtInMcpServers(sourceDir: string, env: NodeJS.ProcessEnv): Re
     },
   };
   const augentsEnv: Record<string, string> = {};
-  for (const key of ['NANOCLAW_SELF_WAKE', 'NANOCLAW_AUGENT_NOTES', 'NANOCLAW_AUGENT_WORKSPACE']) {
+  for (const key of ['NANOCLAW_SELF_WAKE', 'NANOCLAW_AUGENT_NOTES', 'NANOCLAW_AUGENT_WORKSPACE', 'NANOCLAW_AUGENT_ATL']) {
     if (env[key] === '1') augentsEnv[key] = '1';
   }
   if (Object.keys(augentsEnv).length) {

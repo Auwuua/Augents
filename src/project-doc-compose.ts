@@ -20,6 +20,7 @@ import fs from 'fs';
 import path from 'path';
 
 import { augentNotesEnabled } from './augent-notes.js';
+import { augentAtlEnabled } from './augent-atl-policy.js';
 import { parseSkillSelection, sanitizeStoredMcpServers } from './container-config.js';
 import { getContainerConfig } from './db/container-configs.js';
 import { readGroupPersona } from './group-persona.js';
@@ -231,6 +232,7 @@ export async function composeGroupProjectDoc(
       if (moduleName === 'augent-scheduler' &&
           (process.env.NANOCLAW_SELF_WAKE !== '1' || group.id !== process.env.NANOCLAW_SELF_WAKE_GROUP_ID)) continue;
       if (moduleName === 'augent-notes' && !augentNotesEnabled(group.id)) continue;
+      if (moduleName === 'augent-atl' && !augentAtlEnabled(group.id)) continue;
       if (moduleName === 'augent-workspace' &&
           (process.env.NANOCLAW_AUGENT_WORKSPACE !== '1' ||
             group.id !== process.env.NANOCLAW_AUGENT_FILES_GROUP_ID)) continue;

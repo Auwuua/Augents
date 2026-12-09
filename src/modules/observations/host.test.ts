@@ -49,7 +49,7 @@ vi.mock('../../db/messaging-groups.js', () => ({
     channel_type: 'slack',
     is_group: 0,
   }),
-  getMessagingGroupAgents: async () => [{ agent_group_id: target.augentId, session_mode: 'shared', threads: 0 }],
+  getMessagingGroupAgents: async () => [{ agent_group_id: target.augentId, session_mode: 'shared', threads: 1 }],
 }));
 vi.mock('../../db/sessions.js', () => ({ getSession: async () => session }));
 vi.mock('../../delivery.js', () => ({ registerDeliveryAction: vi.fn(), registerPostDeliveryHook: vi.fn() }));

@@ -32,6 +32,7 @@ import { CONTAINER_RUNTIME_BIN } from './container-runtime.js';
 import { composeGroupProjectDoc, DEFAULT_PROJECT_DOC } from './project-doc-compose.js';
 import { augentNotesEnabled } from './augent-notes.js';
 import { augentFilesEnabled } from './augent-synced-files.js';
+import { augentAtlEnabled } from './augent-atl-policy.js';
 import { hasAugentsMemoryTools } from './memory-tools-policy.js';
 import { getAgentGroup } from './db/agent-groups.js';
 import {
@@ -1485,6 +1486,7 @@ export function composeSessionSpec(input: ComposeSessionSpecInput): SessionSpec 
     }
   }
   if (augentNotesEnabled(session.agent_group_id, session.id)) env.NANOCLAW_AUGENT_NOTES = '1';
+  if (augentAtlEnabled(session.agent_group_id, session.id)) env.NANOCLAW_AUGENT_ATL = '1';
   if (augentFilesEnabled('WORKSPACE', session.agent_group_id, session.id)) env.NANOCLAW_AUGENT_WORKSPACE = '1';
   if (augentFilesEnabled('SYNC_FILES', session.agent_group_id, session.id)) env.NANOCLAW_AUGENT_SYNC_FILES = '1';
   if (hasAugentsMemoryTools(session.agent_group_id, session.id)) env.NANOCLAW_MEMORY_TOOLS = '1';
