@@ -50,6 +50,8 @@ import './modules/index.js';
 import './cli/commands/index.js';
 import './cli/delivery-action.js';
 import './augent-notes-delivery.js';
+import './augent-files-delivery.js';
+import './augent-workspace-delete-host.js';
 import { startCliServer, stopCliServer } from './cli/socket-server.js';
 
 import type { ChannelAdapter, ChannelSetup } from './channels/adapter.js';

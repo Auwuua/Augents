@@ -11,6 +11,7 @@ import { clearStaleProcessingAcks } from './db/container-state.js';
 import { resolveDestinationThread } from './db/session-routing.js';
 import { touchHeartbeat } from './heartbeat.js';
 import { getAgentMailbox } from './mailbox/index.js';
+import { syncedFilesStatus } from './refresh-synced-files.js';
 import {
   clearContinuation,
   clearCurrentReplyRoute,
@@ -257,8 +258,10 @@ export async function runPollLoop(config: PollLoopConfig): Promise<void> {
 
     // Format messages: passthrough commands get raw text (only if the
     // provider natively handles slash commands), others get XML.
-    const prompt = scheduledPrompt ?? (observation ? observationContactPrompt(messages[0]!) : undefined) ??
+    const syncStatus = await syncedFilesStatus();
+    const input = scheduledPrompt ?? (observation ? observationContactPrompt(messages[0]!) : undefined) ??
       formatMessagesWithCommands(keep, nativeSlashCommands, config.providerName);
+    const prompt = syncStatus ? `${syncStatus}\n\n${input}` : input;
 
     log(`Processing ${keep.length} message(s), kinds: ${[...new Set(keep.map((m) => m.kind))].join(',')}`);
 
@@ -572,8 +575,11 @@ export async function processQuery(
         // claimed messages get released by the host's processing-claim sweep.
         if (done) return;
 
+        const syncStatus = await syncedFilesStatus();
+        if (done) return;
         const keptIds = keep.map((m) => m.id);
-        const prompt = formatMessages(keep);
+        const input = formatMessages(keep);
+        const prompt = syncStatus ? `${syncStatus}\n\n${input}` : input;
         log(`Pushing ${keep.length} follow-up message(s) into active query`);
         query.push(prompt);
         archivePrompts.push(prompt);

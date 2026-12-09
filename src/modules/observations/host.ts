@@ -20,6 +20,7 @@ import {
   opportunityFromId,
   validObservation,
   type ObservationEvent,
+  OBSERVATIONS_SOURCE,
 } from '../../observations/event.js';
 import { createDeploymentATLProvider } from '../../observations/index.js';
 import { checkObservations, liveWindow, MINUTE } from '../../observations/live-schedule.js';
@@ -255,7 +256,7 @@ export function startObservationHost(
                 platformId: address.group.platform_id,
                 channelType: 'slack',
                 content: JSON.stringify({
-                  source: 'augents-observations',
+                  source: OBSERVATIONS_SOURCE,
                   event: 'contact',
                   payload: event,
                   submittedAt: new Date(submittedAt).toISOString(),

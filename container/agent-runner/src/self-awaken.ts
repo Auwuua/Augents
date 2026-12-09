@@ -24,7 +24,8 @@ export function selfAwakenPrompt(row: Row, now = Date.now()): string | undefined
     const due = Date.parse(p.payload?.scheduledFor);
     const expires = p.payload?.expiresAt === undefined ? Infinity : Date.parse(p.payload.expiresAt);
     if (
-      p.source !== 'augents-scheduler' ||
+      // Accept an old packet already persisted in the mailbox during rollout.
+      (p.source !== 'augent-scheduler' && p.source !== 'augents-scheduler') ||
       p.event !== 'self-awaken' ||
       typeof p.timezone !== 'string' ||
       typeof p.eventTime !== 'string' ||
@@ -34,7 +35,7 @@ export function selfAwakenPrompt(row: Row, now = Date.now()): string | undefined
       !(due <= now && now < expires)
     )
       return;
-    return JSON.stringify(p);
+    return JSON.stringify({ ...p, source: 'augent-scheduler' });
   } catch {
     return;
   }

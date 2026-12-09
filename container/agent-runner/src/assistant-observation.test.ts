@@ -32,7 +32,7 @@ test('an observation uses the existing continuation and one raw reply to the tru
   };
   const id = observationId(packet.opportunityId);
   const contact = {
-    source: 'augents-observations',
+    source: 'observations',
     event: 'contact',
     eventType: 'morningGreeting',
     eventTime: '2026-12-04T08:30:00',
@@ -50,7 +50,7 @@ test('an observation uses the existing continuation and one raw reply to the tru
     'webhook',
     packet.observedAt,
     JSON.stringify({
-      source: 'augents-observations',
+      source: 'observations',
       event: 'contact',
       payload: packet,
       contact,
@@ -135,7 +135,7 @@ test('consecutive reminders can each be skipped based on the original conversati
       status: seq === 4 ? 'paused' : 'idle',
     };
     const contact = {
-      source: 'augents-observations',
+      source: 'observations',
       event: 'contact',
       eventType: bedtime ? 'bedtimeCheckIn' : 'daytimeCheckIn',
       eventTime: '2026-12-04T15:30:00',
@@ -155,7 +155,7 @@ test('consecutive reminders can each be skipped based on the original conversati
       seq,
       'webhook',
       payload.observedAt,
-      JSON.stringify({ source: 'augents-observations', event: 'contact', payload, contact }),
+      JSON.stringify({ source: 'observations', event: 'contact', payload, contact }),
     );
     return id;
   };

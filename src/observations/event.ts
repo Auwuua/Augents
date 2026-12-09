@@ -1,4 +1,5 @@
 /** Private Assistant deployment: Host-originated observations share the DM thread. */
+export const OBSERVATIONS_SOURCE = 'observations';
 const prefix = 'augents-observation:';
 const validOpportunity = /^(?:morning-\d{4}-\d{2}-\d{2}|(?:day|bedtime)-\d{13})$/;
 const reasons = {
@@ -86,7 +87,7 @@ export function usableObservation(row: MailboxEvent, now = Date.now()): boolean 
     const content = JSON.parse(row.content);
     const event: ObservationEvent = content.payload;
     return (
-      content.source === 'augents-observations' &&
+      content.source === OBSERVATIONS_SOURCE &&
       content.event === 'contact' &&
       (content.reminderPrompt === undefined ||
         (typeof content.reminderPrompt === 'string' &&

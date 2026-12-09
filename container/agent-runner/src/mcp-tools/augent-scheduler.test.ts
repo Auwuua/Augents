@@ -21,7 +21,7 @@ test('registers the three scoped tools and sends their requests via the inline m
   const client = new Client({ name: 'self-wake-test', version: '1.0' });
   const server = createMcpServer();
   try {
-    await import('./augents-scheduler.js');
+    await import('./augent-scheduler.js');
     await server.connect(s);
     await client.connect(c);
     const tools = (await client.listTools()).tools;

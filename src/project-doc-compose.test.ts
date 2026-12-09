@@ -257,6 +257,33 @@ describe('composeGroupProjectDoc persona', () => {
     expect(doc.match(/^# Augent Instructions$/gm)).toHaveLength(1);
   });
 
+  it('keeps workspace prose in editable Augent Instructions even when both file features are enabled', async () => {
+    const ag = await seed('ag-file-instructions', 'file-instructions');
+    const names = ['NANOCLAW_AUGENT_FILES_GROUP_ID', 'NANOCLAW_AUGENT_WORKSPACE', 'NANOCLAW_AUGENT_SYNC_FILES'];
+    const previous = names.map(name => process.env[name]);
+    try {
+      names.forEach((name, index) => { process.env[name] = index === 0 ? ag.id : '1'; });
+      writePersona(ag.folder,
+        '# Persona\n\nAn assistant.\n\n# Augent Instructions\n\n## Workspace and Shared Files\n\nUse authorized files only.\n');
+      const doc = await compose(ag, { fileName: 'AGENTS.md' });
+      expect(doc).toContain('# Augent Instructions\n\n## Workspace and Shared Files\n\nUse authorized files only.');
+      expect(doc).not.toContain('# Augents Filesystem');
+      const toolsHeader = '# NanoClaw Module: augent-workspace';
+      expect(doc.match(/^# NanoClaw Module: augent-workspace$/gm)).toHaveLength(1);
+      expect(doc).toContain('privately for seven days');
+      const other = await seed('ag-other-files', 'other-files');
+      expect(await compose(other)).not.toContain(toolsHeader);
+      delete process.env.NANOCLAW_AUGENT_WORKSPACE;
+      expect(await compose(ag)).not.toContain(toolsHeader);
+    } finally {
+      names.forEach((name, index) => {
+        const value = previous[index];
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      });
+    }
+  });
+
   // Compose runs on every spawn, so the second write matters as much as the
   // first: red if writeAtomic stops overwriting an existing document.
   it('overwrites the previous document rather than keeping it', async () => {
@@ -500,7 +527,7 @@ it('loads scheduler tool instructions only for the enabled Augent', async () => 
   vi.stubEnv('NANOCLAW_SELF_WAKE', '1');
   try {
     const rendered = await compose(augent);
-    expect(rendered).toContain('NanoClaw Module: augents-scheduler');
+    expect(rendered).toContain('NanoClaw Module: augent-scheduler');
     expect(rendered).toContain('Call `schedule_wake`');
     expect(await compose(other)).not.toContain('Call `schedule_wake`');
     vi.stubEnv('NANOCLAW_SELF_WAKE', '');

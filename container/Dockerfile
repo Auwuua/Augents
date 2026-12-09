@@ -117,6 +117,10 @@ RUN corepack enable && corepack prepare pnpm@${PNPM_VERSION} --activate
 ARG NPM_VERSION=11.21.2
 RUN npm install -g npm@${NPM_VERSION}
 
+# Filesystem MCP is always available; install from its independent, pinned lock.
+COPY agent-runner/src/filesystem-mcp/package.json agent-runner/src/filesystem-mcp/package-lock.json /opt/augents-filesystem-mcp/
+RUN --mount=type=cache,target=/root/.npm npm ci --ignore-scripts --prefix /opt/augents-filesystem-mcp
+
 # Global Node CLIs the agent invokes at runtime live in cli-tools.json so a
 # skill can add one with a json-merge instead of editing this Dockerfile.
 # install-cli-tools.sh installs each via pnpm (pinned), writing the per-tool

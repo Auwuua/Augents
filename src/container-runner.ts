@@ -31,6 +31,7 @@ import { updateContainerConfigScalars } from './db/container-configs.js';
 import { CONTAINER_RUNTIME_BIN } from './container-runtime.js';
 import { composeGroupProjectDoc, DEFAULT_PROJECT_DOC } from './project-doc-compose.js';
 import { augentNotesEnabled } from './augent-notes.js';
+import { augentFilesEnabled } from './augent-synced-files.js';
 import { hasAugentsMemoryTools } from './memory-tools-policy.js';
 import { getAgentGroup } from './db/agent-groups.js';
 import {
@@ -1388,8 +1389,13 @@ export async function buildMounts(
   }
 
   // Additional mounts from container config — already vetted by the allowlist.
-  if (containerConfig.additionalMounts && containerConfig.additionalMounts.length > 0) {
-    const validated = validateAdditionalMounts(containerConfig.additionalMounts, agentGroup.name);
+  const extraMounts = [...(containerConfig.additionalMounts ?? [])];
+  const syncedRoot = process.env.NANOCLAW_AUGENT_FILES_OUTPUT;
+  if (syncedRoot && augentFilesEnabled('SYNC_FILES', session.agent_group_id, session.id)) {
+    extraMounts.push({ hostPath: syncedRoot, containerPath: 'synced-files', readonly: true });
+  }
+  if (extraMounts.length > 0) {
+    const validated = validateAdditionalMounts(extraMounts, agentGroup.name);
     mounts.push(...validated.map((m) => ({ ...m, mountClass: 'allowlisted-extra' as const, scope })));
   }
 
@@ -1479,6 +1485,8 @@ export function composeSessionSpec(input: ComposeSessionSpecInput): SessionSpec 
     }
   }
   if (augentNotesEnabled(session.agent_group_id, session.id)) env.NANOCLAW_AUGENT_NOTES = '1';
+  if (augentFilesEnabled('WORKSPACE', session.agent_group_id, session.id)) env.NANOCLAW_AUGENT_WORKSPACE = '1';
+  if (augentFilesEnabled('SYNC_FILES', session.agent_group_id, session.id)) env.NANOCLAW_AUGENT_SYNC_FILES = '1';
   if (hasAugentsMemoryTools(session.agent_group_id, session.id)) env.NANOCLAW_MEMORY_TOOLS = '1';
   const webSearch = process.env.NANOCLAW_WEB_SEARCH_BACKEND;
   if (containerConfig.provider === 'codex' &&

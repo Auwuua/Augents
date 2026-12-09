@@ -1,6 +1,7 @@
 /** Augents is a separate stdio server; native NanoClaw tools are not imported here. */
 import './augent-notes.js';
-import './augents-scheduler.js';
+import './augent-scheduler.js';
+import './augent-workspace.js';
 import '../mailbox/compose.js';
 import { getAgentMailbox, readMailboxContext } from '../mailbox/index.js';
 import { startMcpServer } from './server.js';

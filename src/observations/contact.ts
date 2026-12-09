@@ -1,5 +1,5 @@
 import type { AugentNote } from '../augent-notes.js';
-import type { ObservationEvent } from './event.js';
+import { OBSERVATIONS_SOURCE, type ObservationEvent } from './event.js';
 import type { AppleCalendarContact } from './calendar.js';
 import { observationEventTypes } from './preferences.js';
 
@@ -36,7 +36,7 @@ export function observationContact(
 ) {
   const ended = event.endedAt && shortContactTime(event.endedAt, timezone);
   return {
-    source: 'augents-observations',
+    source: OBSERVATIONS_SOURCE,
     event: 'contact',
     eventType: observationEventTypes[event.phase],
     eventTime: localContactTime(submittedAt, timezone),

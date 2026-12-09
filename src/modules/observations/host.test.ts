@@ -144,7 +144,7 @@ it('keeps the original DM and quota scheduling when the Calendar file is malform
     expect(contact.reminderPrompt).toBe('Synthetic daytime wording');
     expect(contact.submittedAt).toBe('2026-12-04T04:00:01.000Z');
     expect(contact.contact).toEqual({
-      source: 'augents-observations',
+      source: 'observations',
       event: 'contact',
       eventType: 'daytimeCheckIn',
       eventTime: '2026-12-03T20:00:01',

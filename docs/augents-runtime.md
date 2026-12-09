@@ -26,7 +26,7 @@ server. Codex qualifies the tool names with `mcp__augents__`.
   `expiresAt` means no expiry. List pending wakes with `list_wakes`, and
   cancel one by ID with `cancel_wake`. The Host persists the queue and
   dispatches eligible wakes to the original private session. The event has
-  `source: "augents-scheduler"` and `event: "self-awaken"`; its purpose is
+  `source: "augent-scheduler"` and `event: "self-awaken"`; its purpose is
   described in the content, not an `eventType` field.
 
 The deployment may select a Codex model, reasoning effort, and context window
@@ -40,3 +40,39 @@ Edit the deployment's source files, not the generated `AGENTS.md`; the Host
 rebuilds it at runner startup. Feature-specific tool instructions load separately.
 Keep live credentials, bindings, notes, and transcripts out of the Framework
 checkout.
+
+## Filesystem and workspace tools
+
+The Augents container build installs the pinned stdio server from its lockfile.
+Rebuild the agent image to include it. For an existing image that cannot be
+rebuilt yet, install the same dependency in the assembled runner source:
+`npm ci --ignore-scripts --prefix container/agent-runner/src/filesystem-mcp`.
+The deployment launcher sets `NANOCLAW_AUGENT_WORKSPACE` and
+`NANOCLAW_AUGENT_SYNC_FILES` independently, scoped to one configured
+group/session. Both are off unless explicitly enabled by the deployment.
+
+- `workspace` exposes the session's existing `/workspace/work/` as writable.
+- `sync_files` publishes explicitly mapped Markdown references. Each
+  operator-owned `.source` file contains one absolute source path; its
+  relative location under the manifest determines the published `.md` path.
+  The Host refreshes the dedicated export before delivering model input,
+  without file watching. It removes revoked or unavailable references and
+  does not follow symlinks or expand note embeds. Only the export directory,
+  not the source or manifest, goes on the read-only mount under
+  `/workspace/extra/synced-files/`. Add just that export to the Host's
+  read-only additional-mount allowlist.
+
+Filesystem MCP stays registered. It is confined to the enabled roots,
+and serves a private empty read-only directory when neither root is enabled.
+Disabling `workspace` revokes its MCP root and both workspace deletion tools.
+Disabling `sync_files` stops publishing, omits the mount on runner restart, and
+clears only generated export data. Enabling sync creates the settings manifest
+directory if absent. Revocation does not remove previously read chat content.
+
+With `workspace` enabled, Augents MCP `workspace_delete(path)` immediately
+moves one file or folder from a relative workspace path into private Host
+storage. It returns `deletionId` and `expiresAt`. `workspace_recover(deletionId)`
+can restore it immediately or during the seven-day hold, without overwriting
+a replacement. Host maintenance purges expired entries without following
+symlink targets. The queue persists across restarts; no shell, visible Trash,
+or model-callable permanent-delete tool is exposed.

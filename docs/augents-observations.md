@@ -302,7 +302,7 @@ protocol outside the JSON data.
 
 ```json
 {
-  "source": "augents-observations",
+  "source": "observations",
   "event": "contact",
   "eventType": "daytimeCheckIn",
   "eventTime": "2026-12-07T13:20:02",

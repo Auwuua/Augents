@@ -228,9 +228,12 @@ export async function composeGroupProjectDoc(
       const match = entry.match(/^(.+)\.instructions\.md$/);
       if (!match) continue;
       const moduleName = match[1];
-      if (moduleName === 'augents-scheduler' &&
+      if (moduleName === 'augent-scheduler' &&
           (process.env.NANOCLAW_SELF_WAKE !== '1' || group.id !== process.env.NANOCLAW_SELF_WAKE_GROUP_ID)) continue;
       if (moduleName === 'augent-notes' && !augentNotesEnabled(group.id)) continue;
+      if (moduleName === 'augent-workspace' &&
+          (process.env.NANOCLAW_AUGENT_WORKSPACE !== '1' ||
+            group.id !== process.env.NANOCLAW_AUGENT_FILES_GROUP_ID)) continue;
       if (cliDisabled && NCL_DEPENDENT_MODULES.has(moduleName)) continue;
       push(`NanoClaw Module: ${moduleName}`, fs.readFileSync(path.join(mcpToolsHostDir, entry), 'utf-8'), true);
     }

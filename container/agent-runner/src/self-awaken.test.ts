@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { closeSessionDb, getInboundDb, getOutboundDb, initTestSessionDb } from './mailbox/sqlite/connection.js';
+import { selfAwakenPrompt } from './self-awaken.js';
 import { runPollLoop } from './poll-loop.js';
 import type { AgentProvider, ProviderEvent, QueryInput } from './providers/types.js';
 
@@ -18,7 +19,7 @@ test('uses the same continuation, isolates scheduled turns, sends only an explic
   const addWake = (tail: string, seq: number, expiresAt?: string) => {
     const id = 'wake-277cf402-6aca-44c9-b671-956cb6987bf' + tail;
     const packet = {
-      source: 'augents-scheduler',
+      source: 'augent-scheduler',
       event: 'self-awaken',
       eventTime: '2026-12-08T17:00:00',
       timezone: 'America/Los_Angeles',
@@ -98,3 +99,16 @@ test('uses the same continuation, isolates scheduled turns, sends only an explic
     else process.env.NANOCLAW_SELF_WAKE = old;
   }
 }, 5_000);
+
+test('normalizes an old persisted packet without accepting an unrelated source', () => {
+  const now = Date.now();
+  const id = 'wake-277cf402-6aca-44c9-b671-956cb6987bf7';
+  const packet = {
+    source: 'augents-scheduler', event: 'self-awaken',
+    eventTime: new Date(now).toISOString(), timezone: 'UTC',
+    payload: { id, content: 'Scheduled before rollout', scheduledFor: new Date(now - 1000).toISOString() },
+  };
+  const row = { id: 'augents-self-awaken:' + id, kind: 'webhook', content: JSON.stringify(packet) };
+  expect(JSON.parse(selfAwakenPrompt(row, now)!)).toEqual({ ...packet, source: 'augent-scheduler' });
+  expect(selfAwakenPrompt({ ...row, content: JSON.stringify({ ...packet, source: 'unexpected' }) }, now)).toBeUndefined();
+});

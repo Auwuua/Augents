@@ -189,6 +189,10 @@ export class AnchoredDir {
     return fs.readdirSync(this.alias);
   }
 
+  stat(): fs.Stats {
+    return fs.fstatSync(this.fd);
+  }
+
   lstat(name: string): fs.Stats {
     return fs.lstatSync(this.entryPath(name));
   }
@@ -201,6 +205,16 @@ export class AnchoredDir {
   /** Removes a symlink itself, never its target. */
   unlink(name: string): void {
     fs.unlinkSync(this.entryPath(name));
+  }
+
+  /** Rename one directory entry between pinned directories without following it. */
+  moveEntry(name: string, destination: AnchoredDir, newName: string): void {
+    fs.renameSync(this.entryPath(name), destination.entryPath(newName));
+  }
+
+  /** Hard-link a held regular file into a vacant destination; never overwrite it. */
+  linkEntry(name: string, destination: AnchoredDir, newName: string): void {
+    fs.linkSync(this.entryPath(name), destination.entryPath(newName));
   }
 
   rmdir(name: string): void {

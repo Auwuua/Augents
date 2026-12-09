@@ -81,7 +81,7 @@ it('persists and dispatches a deferred no-expiry wake once, with the unified env
   const message = fixture.write.mock.calls[0]![2];
   expect(message).toMatchObject({ id: 'augents-self-awaken:id-1', channelType: 'slack', kind: 'webhook' });
   expect(JSON.parse(message.content)).toEqual({
-    source: 'augents-scheduler',
+    source: 'augent-scheduler',
     event: 'self-awaken',
     eventTime: '2026-12-08T17:01:01',
     timezone: 'America/Los_Angeles',

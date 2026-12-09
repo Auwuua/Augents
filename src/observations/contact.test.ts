@@ -19,7 +19,7 @@ const submitted = Date.parse('2027-01-01T08:00:04Z');
 
 it('projects the submission and ATL observation independently across midnight and year-end', () => {
   expect(observationContact(sample, submitted, zone)).toEqual({
-    source: 'augents-observations',
+    source: 'observations',
     event: 'contact',
     eventType: 'daytimeCheckIn',
     eventTime: '2027-01-01T00:00:04',

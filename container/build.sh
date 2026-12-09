@@ -210,6 +210,8 @@ elif [ "$OVERLAY" = "true" ]; then
         echo "COPY cli-tools.json install-cli-tools.sh /tmp/"
         echo "RUN sh /tmp/install-cli-tools.sh /tmp/cli-tools.json && \\"
         echo "    rm -f /tmp/cli-tools.json /tmp/install-cli-tools.sh"
+        echo "COPY agent-runner/src/filesystem-mcp/package.json agent-runner/src/filesystem-mcp/package-lock.json /opt/augents-filesystem-mcp/"
+        echo "RUN npm ci --ignore-scripts --prefix /opt/augents-filesystem-mcp"
         echo "USER node"
         echo "LABEL dev.nanoclaw.unhardened-additions=\"cli-tools.json\""
     } > "$OVERLAY_DOCKERFILE"

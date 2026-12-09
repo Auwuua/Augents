@@ -99,8 +99,8 @@ async function main(): Promise<void> {
   for (const [name, serverConfig] of Object.entries(
     selectWebSearchServers(config.mcpServers, process.env.NANOCLAW_WEB_SEARCH_BACKEND),
   )) {
-    if (name === 'augents') {
-      log('Ignoring a configured MCP server with the reserved name augents');
+    if (name === 'augents' || (name === 'filesystem' && mcpServers.filesystem)) {
+      log(`Ignoring a configured MCP server with the reserved name ${name}`);
       continue;
     }
     // Plugin-shipped servers get ${PLUGIN_ROOT}/${PLUGIN_DATA} expansion and

@@ -39,7 +39,7 @@ function wakePayload(row: WakeRow): WakeInput & { id: string } {
 
 export function wakePacket(row: WakeRow, now: number, timezone: string) {
   return {
-    source: 'augents-scheduler',
+    source: 'augent-scheduler',
     event: 'self-awaken',
     eventTime: localContactTime(now, timezone),
     timezone,
