@@ -83,25 +83,30 @@ function string(value: unknown): string | undefined {
 export function createEventKitCalendarReader(
   config: EventKitCalendarConfig,
   invoke = invokeEventKit,
+  options: { reuseSelection?: boolean } = {},
 ): ICloudCalendarReader {
+  let selection: Promise<CalendarSelection[] | undefined> | undefined;
+  const resolveSelection = async (signal?: AbortSignal) => {
+    if (config.sourceId === undefined) return config.calendars;
+    const { sourceId, share } = config;
+    const listing = (await invoke(config.application, { operation: 'list' }, signal)) as {
+      status?: string;
+      calendars?: { sourceId?: unknown; calendarId?: unknown }[];
+    } | null;
+    if (signal?.aborted || listing?.status !== 'available' || !Array.isArray(listing.calendars)) return;
+    const discovered = new Set<string>();
+    for (const item of listing.calendars) {
+      if (item?.sourceId === sourceId && typeof item.calendarId === 'string' && item.calendarId.trim())
+        discovered.add(item.calendarId);
+    }
+    return [...discovered].map((calendarId) => ({ calendarId, sourceId, share }));
+  };
   return async (range, signal) => {
     if (signal?.aborted) return unavailable;
-    let calendars = config.calendars;
-    if (config.sourceId !== undefined) {
-      // Reuse the authorized bundle: its list operation only exposes iCloud calendars.
-      const listing = (await invoke(config.application, { operation: 'list' }, signal)) as {
-        status?: string;
-        calendars?: { sourceId?: unknown; calendarId?: unknown }[];
-      } | null;
-      if (signal?.aborted || listing?.status !== 'available' || !Array.isArray(listing.calendars)) return unavailable;
-      const discovered = new Set<string>();
-      for (const item of listing.calendars) {
-        if (item?.sourceId === config.sourceId && typeof item.calendarId === 'string' && item.calendarId.trim())
-          discovered.add(item.calendarId);
-      }
-      calendars = [...discovered].map((calendarId) => ({ calendarId, sourceId: config.sourceId, share: config.share }));
-    }
-    if (!calendars?.length) return unavailable;
+    const calendars = await (options.reuseSelection
+      ? (selection ??= resolveSelection(signal))
+      : resolveSelection(signal));
+    if (signal?.aborted || !calendars?.length) return unavailable;
     const sharing = new Map(calendars.map((selection) => [selection.calendarId, selection.share]));
     const response = (await invoke(
       config.application,

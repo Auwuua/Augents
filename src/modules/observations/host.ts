@@ -41,7 +41,7 @@ import { openObservationStore } from './store.js';
 
 const role = 'Assistant';
 
-export async function originalDM(target: ObservationsConfig['target']) {
+export async function originalDM(target: ObservationsConfig['target'], requireCodex = true) {
   const group = await getMessagingGroup(target.messagingGroupId);
   const session = await getSession(target.sessionId);
   if (
@@ -67,8 +67,10 @@ export async function originalDM(target: ObservationsConfig['target']) {
     wirings[0].session_mode !== 'shared'
   )
     return;
-  const provider = await getContainerConfig(target.augentId);
-  if ((provider?.provider ?? session.agent_provider) !== 'codex') return;
+  if (requireCodex) {
+    const provider = await getContainerConfig(target.augentId);
+    if ((provider?.provider ?? session.agent_provider) !== 'codex') return;
+  }
   return { session, group, instance: group.instance ?? 'slack' };
 }
 

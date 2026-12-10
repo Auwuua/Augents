@@ -86,3 +86,9 @@ test('Augent ATL registers exactly its six approved tools, opt-in only', async (
   ]);
   expect((await catalog(enabled.nanoclaw!)).tools).not.toContain('log_interval');
 });
+
+test('Calendar is an independent, opt-in Augents package with two read tools', async () => {
+  const enabled = builtInMcpServers(src, { NANOCLAW_AUGENT_CALENDAR: '1' });
+  expect((await catalog(enabled.augents!)).tools).toEqual(['calendar_list_events', 'calendar_search_events']);
+  expect((await catalog(enabled.nanoclaw!)).tools).not.toContain('calendar_search_events');
+});

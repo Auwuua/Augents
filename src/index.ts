@@ -52,6 +52,7 @@ import './cli/delivery-action.js';
 import './augent-notes-delivery.js';
 import './augent-files-delivery.js';
 import './augent-atl-host.js';
+import './augent-calendar-host.js';
 import './augent-workspace-delete-host.js';
 import { startCliServer, stopCliServer } from './cli/socket-server.js';
 
