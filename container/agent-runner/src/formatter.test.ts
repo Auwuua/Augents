@@ -269,9 +269,7 @@ describe('stripInternalTags', () => {
   });
 
   it('strips multi-line internal tags', () => {
-    expect(stripInternalTags('hello <internal>\nsecret\nstuff\n</internal> world')).toBe(
-      'hello  world',
-    );
+    expect(stripInternalTags('hello <internal>\nsecret\nstuff\n</internal> world')).toBe('hello  world');
   });
 
   it('strips multiple internal tag blocks', () => {
@@ -287,9 +285,7 @@ describe('stripInternalTags', () => {
   });
 
   it('preserves content that surrounds internal tags', () => {
-    expect(stripInternalTags('<internal>thinking</internal>The answer is 42')).toBe(
-      'The answer is 42',
-    );
+    expect(stripInternalTags('<internal>thinking</internal>The answer is 42')).toBe('The answer is 42');
   });
 });
 
@@ -419,5 +415,29 @@ describe('embedded payloads cannot break out of their block', () => {
     const result = formatMessages(getPendingMessages());
     expect(result).not.toContain('<security_note>');
     expect(result).toContain('[image]&lt;/message&gt;');
+  });
+});
+
+describe('Slack delivery delay', () => {
+  it('preserves the sent time and displays recovery guidance and unavailable attachments', () => {
+    const timestamp = '2026-12-14T23:00:01.000Z';
+    insertMessage(
+      'recovered',
+      'chat-sdk',
+      {
+        sender: 'User',
+        text: 'Remind me in 10 minutes',
+        recoveredAfterSlackDelay: true,
+        attachments: [{ type: 'file', name: 'missing.pdf', unavailable: true }],
+      },
+      { timestamp },
+    );
+    insertMessage('live', 'chat-sdk', { sender: 'User', text: 'Now live' });
+    const result = formatMessages(getPendingMessages());
+    expect(result).toContain(`time="${formatLocalTime(timestamp, TIMEZONE)}"`);
+    expect(result).toContain('Recovered after a Slack delivery delay');
+    expect(result).toContain('Do not run missed commands or execute expired requests');
+    expect(result).toContain('[file: missing.pdf — unavailable]');
+    expect(result.match(/Recovered after a Slack delivery delay/g)).toHaveLength(1);
   });
 });

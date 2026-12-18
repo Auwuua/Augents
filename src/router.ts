@@ -28,15 +28,19 @@ import {
   getMessagingGroupAgents,
   getMessagingGroupWithAgentCount,
 } from './db/messaging-groups.js';
-import { findSessionForAgent } from './db/sessions.js';
+import { findSessionForAgent, getSession } from './db/sessions.js';
 import { backfillSession, fanInboundMessage } from './modules/cross-session-context/index.js';
 import { gatherWakeContext, takeWriteTurn } from './wake-context.js';
 import { startTypingRefresh, stopTypingRefresh } from './modules/typing/index.js';
 import { log } from './log.js';
 import { recordManagedStateSource } from './modules/managed-state/sources.js';
-import { resolveSession, withExistingMailboxSession, writeSessionMessage } from './session-manager.js';
+import {
+  resolveSession,
+  sessionHasInboundMessage,
+  withExistingMailboxSession,
+  writeSessionMessage,
+} from './session-manager.js';
 import { requestWake } from './request-wake.js';
-import { getSession } from './db/sessions.js';
 import { commandText, slashCommandName } from './slash-command.js';
 import type { AgentGroup, MessagingGroup, MessagingGroupAgent, Session } from './types.js';
 import type { WakeEvidence } from './mailbox/types.js';
@@ -213,11 +217,36 @@ function safeParseContent(raw: string): { text?: string; sender?: string; sender
   }
 }
 
+export interface ExistingInboundDestination {
+  messagingGroupId: string;
+  agentGroupId: string;
+  sessionId: string;
+}
+
 /**
- * Route an inbound message from a channel adapter to the correct session.
- * Creates messaging group + session if they don't exist yet.
+ * Route an inbound message from the channel adapter. With an explicit
+ * existing destination, do not auto-create any wiring or session.
  */
-export async function routeInbound(event: InboundEvent): Promise<void> {
+export async function routeInbound(event: InboundEvent, destination?: ExistingInboundDestination): Promise<void> {
+  // Reconciliation must never create a conversation/wiring or notify admins for
+  // a chat that was detached or re-wired after recovery was authorized.
+  if (destination) {
+    const mg = await getMessagingGroupWithAgentCount(
+      event.channelType,
+      event.platformId,
+      event.instance ?? event.channelType,
+    );
+    const wiring = mg?.agentCount === 1 ? (await getMessagingGroupAgents(mg.mg.id))[0] : undefined;
+    if (
+      mg?.mg.id !== destination.messagingGroupId ||
+      mg.mg.detached_at ||
+      mg.mg.denied_at ||
+      wiring?.agent_group_id !== destination.agentGroupId ||
+      wiring.session_mode !== 'shared'
+    ) {
+      throw new Error('Slack DM recovery destination changed');
+    }
+  }
   // Pre-route interceptors — let modules consume messages before any routing
   // (e.g. free-text DM replies during multi-step approval flows). They run in
   // registration order; the first to claim the message stops routing. The
@@ -252,6 +281,7 @@ export async function routeInbound(event: InboundEvent): Promise<void> {
   let mg: MessagingGroup;
   let agentCount: number;
   if (!found) {
+    if (destination) throw new Error('Slack DM recovery destination disappeared');
     // No messaging_groups row. Auto-create only when the message warrants
     // attention (the bot was addressed — @mention or DM). Plain chatter in
     // channels we merely sit in stays silent — no row, no DB writes.
@@ -297,6 +327,10 @@ export async function routeInbound(event: InboundEvent): Promise<void> {
   } else {
     mg = found.mg;
     agentCount = found.agentCount;
+  }
+
+  if (destination && (mg.id !== destination.messagingGroupId || mg.detached_at || mg.denied_at || agentCount !== 1)) {
+    throw new Error('Slack DM recovery destination changed');
   }
 
   // 1b. No wirings — either silent drop (plain chatter / denied channel) or
@@ -377,6 +411,9 @@ export async function routeInbound(event: InboundEvent): Promise<void> {
   let subscribed = false;
 
   for (const agent of agents) {
+    if (destination && (agent.agent_group_id !== destination.agentGroupId || agent.session_mode !== 'shared')) {
+      throw new Error('Slack DM recovery wiring changed');
+    }
     const agentGroup = await getAgentGroup(agent.agent_group_id);
     if (!agentGroup) continue;
 
@@ -401,7 +438,7 @@ export async function routeInbound(event: InboundEvent): Promise<void> {
     const scopeOk = engages && (!senderScopeGate || (await senderScopeGate(event, userId, mg, agent)).allowed);
 
     if (engages && accessOk && scopeOk) {
-      await deliverToAgent(agent, agentGroup, mg, event, userId, threadsEnabled, effectiveThreadId, true);
+      await deliverToAgent(agent, agentGroup, mg, event, userId, threadsEnabled, effectiveThreadId, true, destination);
       engagedCount++;
 
       // Mention-sticky: ask the adapter to subscribe the thread so the
@@ -433,7 +470,7 @@ export async function routeInbound(event: InboundEvent): Promise<void> {
       // message (which also stages their attachments to disk via
       // writeSessionMessage → extractAttachmentFiles) is exactly what the
       // gate is meant to prevent.
-      await deliverToAgent(agent, agentGroup, mg, event, userId, threadsEnabled, effectiveThreadId, false);
+      await deliverToAgent(agent, agentGroup, mg, event, userId, threadsEnabled, effectiveThreadId, false, destination);
       accumulatedCount++;
     } else {
       log.debug('Message not engaged for agent (drop policy)', {
@@ -446,6 +483,9 @@ export async function routeInbound(event: InboundEvent): Promise<void> {
     }
   }
 
+  if (engagedCount + accumulatedCount === 0 && destination) {
+    throw new Error('Slack DM recovery message rejected by routing policy');
+  }
   if (engagedCount + accumulatedCount === 0) {
     await recordDroppedMessage({
       channel_type: event.channelType,
@@ -542,6 +582,7 @@ async function deliverToAgent(
   threadsEnabled: boolean,
   effectiveThreadId: string | null,
   wake: boolean,
+  destination?: ExistingInboundDestination,
 ): Promise<void> {
   // Apply the resolved thread policy (wiring override AND channel declaration
   // AND adapter capability — resolveThreadPolicy at fanout): thread-enabled
@@ -565,6 +606,17 @@ async function deliverToAgent(
     platformId: event.platformId,
     threadId: effectiveThreadId,
   };
+
+  if (event.historicalReplay && slashCommandName(commandText(event.message.content)) !== null) {
+    const content = safeParseContent(event.message.content);
+    event = {
+      ...event,
+      message: {
+        ...event.message,
+        content: JSON.stringify({ ...content, text: `[Missed command, not executed] ${content.text ?? ''}` }),
+      },
+    };
+  }
 
   // Command gate: classify slash commands before they reach the container.
   // Filtered commands are dropped silently. Denied admin commands get a
@@ -603,18 +655,33 @@ async function deliverToAgent(
     }
   }
 
-  const { session, created } = await resolveSession(
-    agent.agent_group_id,
-    mg.id,
-    effectiveThreadId,
-    effectiveSessionMode,
-  );
+  const boundSession = destination && (await getSession(destination.sessionId));
+  if (
+    destination &&
+    (!boundSession ||
+      boundSession.status !== 'active' ||
+      boundSession.agent_group_id !== destination.agentGroupId ||
+      boundSession.messaging_group_id !== mg.id ||
+      boundSession.thread_id !== null ||
+      effectiveThreadId !== null)
+  ) {
+    throw new Error('Slack DM recovery session changed');
+  }
+  const { session, created } = boundSession
+    ? { session: boundSession, created: false }
+    : await resolveSession(agent.agent_group_id, mg.id, effectiveThreadId, effectiveSessionMode);
 
   const messageId = messageIdForAgent(event.message.id, agent.agent_group_id);
   // In arrival order: a message waiting for wake context is not overtaken. The
   // finally releases the turn on every way out, so no exit holds the next message.
   const turn = takeWriteTurn(session.id);
   try {
+    if (destination) {
+      await turn.previous;
+      // Check before wake-context, typing or container work. All routed Host
+      // writes take the same turn; the mailbox primary key is the final guard.
+      if (await sessionHasInboundMessage(session.agent_group_id, session.id, messageId)) return;
+    }
     if (wake) {
       // Cross-session context backfill: a just-born or long-idle session is
       // seeded with its conversation's recent top-level timeline from the

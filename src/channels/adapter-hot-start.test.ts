@@ -145,3 +145,35 @@ describe('startChannelAdapter (hot-start seam)', () => {
     expect(reg.getChannelAdapterExact('slack-flaky')).toBe(adapter);
   });
 });
+
+describe('background Slack startup', () => {
+  it('lets the Host and sibling adapters start even if the selected Slack socket has not opened', async () => {
+    vi.resetModules();
+    const reg = await import('./channel-registry.js');
+    const base = createFakeAdapter('slack', 'slack-slow');
+    let healthy!: () => void;
+    const factory = vi.fn(() => ({
+      ...base,
+      async setup(config: ChannelSetup) {
+        await new Promise<void>((resolve) => {
+          healthy = resolve;
+        });
+        base.setupConfigs.push(config);
+      },
+    }));
+    const sibling = createFakeAdapter('test', 'other-app');
+    reg.registerChannelAdapter('slack-slow', { factory });
+    reg.registerChannelAdapter('other-app', { factory: () => sibling });
+    await reg.initChannelAdapters(createSetupFn().setupFn, 'slack-slow');
+    expect(reg.getChannelAdapterExact('other-app')).toBe(sibling);
+    expect(reg.getChannelAdapterExact('slack-slow')).toBeUndefined();
+    const first = reg.startChannelAdapter('slack-slow');
+    const second = reg.startChannelAdapter('slack-slow');
+    expect(first).toBe(second);
+    expect(factory).toHaveBeenCalledTimes(1);
+    healthy();
+    await expect(first).resolves.toBe('started');
+    expect(reg.getChannelAdapterExact('slack-slow')).toBeDefined();
+    await reg.teardownChannelAdapters();
+  });
+});

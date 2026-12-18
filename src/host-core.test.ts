@@ -1824,3 +1824,150 @@ describe('delivery', () => {
     expect(JSON.parse(undelivered[0].content).text).toBe('Agent response');
   });
 });
+
+describe('original Slack DM recovery ingress', () => {
+  it('uses the real router and SQLite queue, preserving top-level address, send times and exactly one wake per new ID', async () => {
+    const { routeInbound } = await import('./router.js');
+    const { createSlackDmRecovery } = await import('./modules/slack-dm-recovery/host.js');
+    const { registerChannelAdapter, initChannelAdapters, teardownChannelAdapters } =
+      await import('./channels/channel-registry.js');
+    const { wakeContainer } = await import('./container-runner.js');
+    const env = await import('./env.js');
+
+    await createAgentGroup({
+      id: 'recovery-agent',
+      name: 'Recovery fixture',
+      folder: 'recovery-agent',
+      agent_provider: null,
+      created_at: now(),
+    });
+    await createMessagingGroup({
+      id: 'recovery-dm',
+      channel_type: 'slack',
+      instance: 'slack-recovery-test',
+      platform_id: 'slack:DRECOVERY',
+      name: null,
+      is_group: 0,
+      unknown_sender_policy: 'public',
+      created_at: now(),
+    });
+    await createMessagingGroupAgent({
+      id: 'recovery-wiring',
+      messaging_group_id: 'recovery-dm',
+      agent_group_id: 'recovery-agent',
+      sender_scope: 'all',
+      engage_mode: 'pattern',
+      engage_pattern: '.',
+      ignored_message_policy: 'drop',
+      session_mode: 'shared',
+      priority: 0,
+      created_at: now(),
+    });
+    const { session } = await resolveSession('recovery-agent', 'recovery-dm', null, 'shared');
+    const target = {
+      instance: 'slack-recovery-test',
+      platformId: 'slack:DRECOVERY',
+      ownerUserId: 'slack:UFIXTURE',
+      messagingGroupId: 'recovery-dm',
+      sessionId: session.id,
+      augentId: 'recovery-agent',
+    };
+    const config = path.join(TEST_DIR, 'recovery-config.json');
+    fs.writeFileSync(config, JSON.stringify({ target }));
+    const epoch = Date.parse('2026-12-14T23:00:00Z');
+    const row = (secs: number, text: string) => ({
+      type: 'message',
+      user: 'UFIXTURE',
+      ts: `${epoch / 1000 + secs}.000000`,
+      text,
+    });
+    const a = row(100, 'Earlier request');
+    const b = row(110, '/compact');
+    const c = row(120, 'Live follow-up');
+    // Only the HTTP transport is replaced. No genuine Slack client or model
+    // is allowed to run; the SDK codec, router and SQLite writes are real.
+    const fetchFixture = vi.fn<typeof fetch>().mockImplementation(async (input) => {
+      expect(new URL(String(input)).searchParams.get('channel')).toBe('DRECOVERY');
+      return Response.json({ ok: true, messages: [c, b, a] });
+    });
+    vi.stubGlobal('fetch', fetchFixture);
+    const envStub = vi.spyOn(env, 'envValue').mockReturnValue('fixture-slack-bot');
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(epoch);
+    registerChannelAdapter('slack-recovery-test', {
+      factory: () => ({
+        name: 'slack-recovery-test',
+        channelType: 'slack',
+        instance: 'slack-recovery-test',
+        supportsThreads: true,
+        async setup() {},
+        async teardown() {},
+        isConnected: () => true,
+        async deliver() {
+          throw new Error('unexpected Slack send');
+        },
+      }),
+    });
+    await initChannelAdapters(() => ({
+      onInbound() {},
+      onInboundEvent() {},
+      onMetadata() {},
+      async onAction() {
+        return 'ignored' as const;
+      },
+    }));
+    const worker = createSlackDmRecovery(config);
+    try {
+      vi.setSystemTime(epoch + 130_000);
+      const incoming = {
+        id: c.ts,
+        kind: 'chat-sdk' as const,
+        timestamp: new Date(+c.ts * 1000).toISOString(),
+        isGroup: false,
+        isMention: true,
+        content: { text: c.text, senderId: c.user, author: { userId: c.user } },
+      };
+      expect(worker.acceptsLive(target.instance, target.platformId, null, incoming)).toBe(true);
+      expect(worker.acceptsLive(target.instance, 'slack:DOTHER', null, incoming)).toBe(false);
+      expect(worker.acceptsLive(target.instance, target.platformId, `${target.platformId}:${a.ts}`, incoming)).toBe(
+        false,
+      );
+      vi.mocked(wakeContainer).mockClear();
+      await Promise.all([worker.poll(), worker.acceptLive(incoming)]);
+      const initialWakes = vi.mocked(wakeContainer).mock.calls.length;
+      expect(initialWakes).toBeGreaterThan(0);
+      await worker.acceptLive(incoming);
+      await worker.poll();
+      expect(wakeContainer).toHaveBeenCalledTimes(initialWakes);
+      const db = new Database(inboundDbPath(target.augentId, session.id), { readonly: true });
+      const rows = db
+        .prepare("SELECT id, timestamp, thread_id, content FROM messages_in WHERE kind = 'chat-sdk' ORDER BY seq")
+        .all() as Array<{ id: string; timestamp: string; thread_id: string | null; content: string }>;
+      db.close();
+      expect(rows.map((r) => r.id)).toEqual([a, b, c].map((r) => `${r.ts}:${target.augentId}`));
+      expect(rows.map((r) => r.timestamp)).toEqual([a, b, c].map((r) => new Date(+r.ts * 1000).toISOString()));
+      expect(rows.every((r) => r.thread_id === null)).toBe(true);
+      expect(JSON.parse(rows[0].content)).toMatchObject({ text: a.text, recoveredAfterSlackDelay: true });
+      expect(JSON.parse(rows[1].content)).toMatchObject({ text: '[Missed command, not executed] /compact' });
+      expect(JSON.parse(rows[2].content).recoveredAfterSlackDelay).toBeUndefined();
+      await expect(
+        routeInbound(
+          {
+            channelType: 'slack',
+            instance: target.instance,
+            platformId: 'slack:DUNRELATED',
+            threadId: null,
+            message: { ...incoming, content: JSON.stringify(incoming.content) },
+          },
+          { ...target, agentGroupId: target.augentId },
+        ),
+      ).rejects.toThrow('destination changed');
+    } finally {
+      await worker.close();
+      await teardownChannelAdapters();
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+      envStub.mockRestore();
+    }
+  });
+});

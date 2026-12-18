@@ -199,6 +199,7 @@ export function wrapSqliteInbound(db: Database.Database, nextSequence = () => ne
         }),
       ),
     insertMessage: async (message) => insertMessage(db, message, nextSequence()),
+    hasInboundMessage: (id) => !!db.prepare('SELECT 1 FROM messages_in WHERE id = ?').get(id),
     countDueMessages: () => countDueMessages(db),
     markMessageFailed: (messageId) => markMessageFailed(db, messageId),
     retryWithBackoff: (messageId, backoffSec) => retryWithBackoff(db, messageId, backoffSec),

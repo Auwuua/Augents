@@ -78,6 +78,8 @@ export interface InboundEvent {
     isGroup?: boolean;
   };
   replyTo?: DeliveryAddress;
+  /** Recovered from authenticated Slack history or significantly delayed in Socket Mode. */
+  historicalReplay?: boolean;
 }
 
 /** Inbound message from adapter to host. */

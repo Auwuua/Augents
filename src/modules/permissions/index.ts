@@ -737,6 +737,7 @@ registerResponseHandler(handleChannelApprovalResponse);
 // creates the agent immediately, wires the channel, and replays.
 
 registerMessageInterceptor(async (event: InboundEvent): Promise<boolean> => {
+  if (event.historicalReplay) return false;
   const userId = await extractAndUpsertUser(event);
   if (!userId) return false;
 

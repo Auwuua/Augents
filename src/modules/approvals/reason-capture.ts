@@ -145,6 +145,7 @@ export async function armReasonCapture(
  * Exported for tests; registered as the interceptor below.
  */
 export async function captureReasonReply(event: InboundEvent): Promise<boolean> {
+  if (event.historicalReplay) return false;
   const key = dmKey(event.channelType, event.platformId, event.instance);
   const arming = awaitingReason.get(key);
   if (!arming) return false;

@@ -100,6 +100,8 @@ export interface InboundMailbox {
   setRouting(routing: SessionRouting): void;
   replaceDestinations(entries: Destination[]): void;
   insertMessage(message: InboundMessage): Promise<void>;
+  /** Whether this mailbox already received the specified durable input ID. */
+  hasInboundMessage?(id: string): boolean;
   countDueMessages(): number;
   markMessageFailed(messageId: string): void;
   retryWithBackoff(messageId: string, backoffSec: number): void;

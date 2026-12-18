@@ -265,9 +265,21 @@ export function getChannelContainerConfig(name: string): ChannelRegistration['co
  * Instantiate and set up all registered channel adapters.
  * Skips adapters that return null (missing credentials).
  */
-export async function initChannelAdapters(setupFn: (adapter: ChannelAdapter) => ChannelSetup): Promise<void> {
+export async function initChannelAdapters(
+  setupFn: (adapter: ChannelAdapter) => ChannelSetup,
+  backgroundInstance?: string,
+): Promise<void> {
   hotStartSetupFn = setupFn;
+  shuttingDown = false;
   for (const [name, registration] of registry) {
+    if (name === backgroundInstance) {
+      // A slow/offline Slack socket must not block the Host or independent
+      // history polling from starting. Hot-start retries share this attempt.
+      void startChannelAdapter(name).catch((err: unknown) =>
+        log.warn('Background adapter setup failed', { channel: name, error: (err as Error)?.name }),
+      );
+      continue;
+    }
     try {
       const adapter = await registration.factory();
       if (!adapter) {
@@ -319,6 +331,7 @@ export async function initChannelAdapters(setupFn: (adapter: ChannelAdapter) => 
 
 /** Tear down all active adapters. */
 export async function teardownChannelAdapters(): Promise<void> {
+  shuttingDown = true;
   for (const [name, adapter] of activeAdapters) {
     try {
       await adapter.teardown();
@@ -340,7 +353,20 @@ export async function teardownChannelAdapters(): Promise<void> {
  */
 let hotStartSetupFn: ((adapter: ChannelAdapter) => ChannelSetup) | null = null;
 
-export async function startChannelAdapter(key: string): Promise<'started' | 'already-active' | 'no-credentials'> {
+type StartResult = 'started' | 'already-active' | 'no-credentials';
+const startingAdapters = new Map<string, Promise<StartResult>>();
+let shuttingDown = false;
+
+export function startChannelAdapter(key: string): Promise<StartResult> {
+  const pending = startingAdapters.get(key);
+  if (pending) return pending;
+  const next = startChannelAdapterOnce(key).finally(() => startingAdapters.delete(key));
+  startingAdapters.set(key, next);
+  return next;
+}
+
+async function startChannelAdapterOnce(key: string): Promise<StartResult> {
+  if (shuttingDown) throw new Error('Channel registry is shutting down');
   if (activeAdapters.has(key)) return 'already-active';
   const registration = registry.get(key);
   if (!registration) throw new Error(`startChannelAdapter: no registration for '${key}'`);
@@ -366,8 +392,13 @@ export async function startChannelAdapter(key: string): Promise<'started' | 'alr
         attempt += 1;
         continue;
       }
+      await adapter.teardown().catch(() => undefined);
       throw err;
     }
+  }
+  if (shuttingDown) {
+    await adapter.teardown();
+    throw new Error('Channel registry is shutting down');
   }
   const activeKey = adapter.instance ?? adapter.channelType;
   if (activeAdapters.has(activeKey)) {

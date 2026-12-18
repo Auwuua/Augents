@@ -268,6 +268,16 @@ export async function writeSessionRouting(agentGroupId: string, sessionId: strin
   log.debug('Session routing written', { sessionId, channelType, platformId, threadId: session.thread_id });
 }
 
+/** Exact durable receipt, without opening/creating a new session mailbox. */
+export async function sessionHasInboundMessage(agentGroupId: string, sessionId: string, id: string): Promise<boolean> {
+  return (
+    (await withExistingMailboxSession(agentGroupId, sessionId, (mailbox) => {
+      if (!mailbox.hasInboundMessage) throw new Error('Selected mailbox does not support inbound receipts');
+      return mailbox.hasInboundMessage(id);
+    })) ?? false
+  );
+}
+
 /**
  * Write a message to a session's inbound mailbox. Host-only.
  */
