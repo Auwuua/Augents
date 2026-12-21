@@ -27,7 +27,7 @@ import { getGatewayProvider } from './gateway-providers/index.js';
 import { routeInbound } from './router.js';
 import { log } from './log.js';
 import { enforceUpgradeTripwire } from './upgrade-state.js';
-import { observationsConfig } from './modules/observations/config.js';
+import { observationRoutes, observationsConfig } from './modules/observations/config.js';
 import type { createSlackDmRecovery } from './modules/slack-dm-recovery/host.js';
 
 // Response registry lives in response-registry.ts to break the
@@ -203,9 +203,9 @@ async function main(): Promise<void> {
 
   // 6. Start registered host modules. Imports only registered callbacks; the
   // actual work begins here, after DB + delivery are ready and before polls.
-  if (observationsConfig()) {
+  if (observationRoutes().length) {
     await import('./modules/observations/host.js');
-    if (process.env.NANOCLAW_SELF_WAKE === '1') await import('./modules/self-wake/host.js');
+    if (observationsConfig() && process.env.NANOCLAW_SELF_WAKE === '1') await import('./modules/self-wake/host.js');
   }
   await startHostModules({ db, deliveryAdapter, signal: hostAbortController.signal });
   releaseInbound();

@@ -23,11 +23,11 @@ import {
   OBSERVATIONS_SOURCE,
 } from '../../observations/event.js';
 import { createDeploymentATLProvider } from '../../observations/index.js';
-import { checkObservations, liveWindow, MINUTE } from '../../observations/live-schedule.js';
+import { checkObservations, checkPeriodicRoutine, liveWindow, MINUTE } from '../../observations/live-schedule.js';
 import { observationContact } from '../../observations/contact.js';
 import { readCalendarContact, type ICloudCalendarReader } from '../../observations/calendar.js';
 import { createEventKitCalendarReader } from '../../observations/eventkit-calendar.js';
-import { observationEventTypes } from '../../observations/preferences.js';
+import { observationEventTypes, routinePrompt } from '../../observations/preferences.js';
 import { codexQuotaDecision, quotaNotice } from '../../observations/quota.js';
 import { createStatusFormatter, type StatusLabels } from '../../observations/status.js';
 import { requestWake } from '../../request-wake.js';
@@ -35,11 +35,9 @@ import { registerMessageInterceptor, routeInbound } from '../../router.js';
 import { sessionDir, writeSessionMessage } from '../../session-manager.js';
 import type { Session } from '../../types.js';
 
-import { observationsConfig, type ObservationsConfig } from './config.js';
+import { observationRoutes, type ObservationsConfig } from './config.js';
 import { setObservationDeliveryPolicy } from './delivery-policy.js';
 import { openObservationStore } from './store.js';
-
-const role = 'Assistant';
 
 export async function originalDM(target: ObservationsConfig['target'], requireCodex = true) {
   const group = await getMessagingGroup(target.messagingGroupId);
@@ -113,9 +111,17 @@ export function startObservationHost(
   signal: AbortSignal,
   calendarReader?: ICloudCalendarReader,
 ) {
-  const { target } = config;
+  const { target, ruleId } = config;
+  const role = ruleId ?? 'Assistant';
   fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
-  const store = openObservationStore(path.join(DATA_DIR, 'observations.sqlite'));
+  const store = openObservationStore(
+    path.join(
+      DATA_DIR,
+      ruleId
+        ? 'observations-routine-' + ruleId + '~' + encodeURIComponent(target.augentId) + '.sqlite'
+        : 'observations.sqlite',
+    ),
+  );
   const state = store.readSchedule();
   let preferences = config.readSettings();
   function atlReaders(timezone: string) {
@@ -131,7 +137,7 @@ export function startObservationHost(
       latestSleep: sleepProvider.getATLLatestActivity,
     };
   }
-  let readers = atlReaders(preferences.timezone);
+  let readers = ruleId ? undefined : atlReaders(preferences.timezone);
   let settingsChecked = false;
   const readQuota = async () => {
     if (!config.quota) return { status: 'available' as const };
@@ -175,109 +181,115 @@ export function startObservationHost(
     );
   }
 
-  const timers = config.scheduleEnabled === false ? [] : [
-    interval(
-      'schedule',
-      async () => {
-        const now = Date.now();
-        const edited = config.readSettings();
-        const zoneChanged = edited.timezone !== preferences.timezone;
-        if (zoneChanged) readers = atlReaders(edited.timezone);
-        if (
-          !settingsChecked ||
-          zoneChanged ||
-          edited.morningStart !== preferences.morningStart ||
-          edited.dayEnd !== preferences.dayEnd ||
-          edited.bedtimeStart !== preferences.bedtimeStart
-        ) {
-          const window = liveWindow(now, edited.timezone, state, edited);
-          if (window.phase === state.phase && window.phase !== 'quiet' && (state.nextAt ?? 0) >= window.boundary) {
-            state.nextAt = window.phase === 'bedtime' ? window.nextMorning : window.bedtime;
-          }
-          checkAt = 0;
-        }
-        if (
-          (!settingsChecked ||
-            edited.graceMinutes !== preferences.graceMinutes ||
-            edited.graceRecheckDelayMinutes !== preferences.graceRecheckDelayMinutes) &&
-          state.graceActivityEndedAt !== undefined
-        ) {
-          const window = liveWindow(now, edited.timezone, state, edited);
-          if (window.phase === 'day') {
-            const due = state.graceActivityEndedAt + (edited.graceMinutes + edited.graceRecheckDelayMinutes) * MINUTE;
-            state.nextAt = due < window.boundary ? due : window.bedtime;
-            checkAt = 0;
-          }
-        }
-        preferences = edited;
-        settingsChecked = true;
-        if (now < checkAt) return;
-        const result = await checkObservations(
-          { ...edited, sleepTypeIds: config.sleepTypeIds },
-          state,
-          readers,
-          async (event) => {
-            const reminderPrompt = edited.prompts?.[observationEventTypes[event.phase]];
-            const quota = await readQuota();
-            if (quota.status !== 'available') {
-              return {
-                retryAt: quota.retryAt,
-                reason: quota.status === 'low' ? 'wake_deferred_quota_reset' : 'wake_deferred_quota_unknown',
+  const timers =
+    config.scheduleEnabled === false
+      ? []
+      : [
+          interval(
+            'schedule',
+            async () => {
+              const now = Date.now();
+              const edited = config.readSettings();
+              const zoneChanged = edited.timezone !== preferences.timezone;
+              if (!ruleId && zoneChanged) readers = atlReaders(edited.timezone);
+              if (
+                !settingsChecked ||
+                zoneChanged ||
+                edited.morningStart !== preferences.morningStart ||
+                edited.dayEnd !== preferences.dayEnd ||
+                edited.bedtimeStart !== preferences.bedtimeStart
+              ) {
+                const window = !ruleId && liveWindow(now, edited.timezone, state, edited);
+                if (
+                  window &&
+                  window.phase === state.phase &&
+                  window.phase !== 'quiet' &&
+                  (state.nextAt ?? 0) >= window.boundary
+                ) {
+                  state.nextAt = window.phase === 'bedtime' ? window.nextMorning : window.bedtime;
+                }
+                checkAt = 0;
+              }
+              if (ruleId && preferences.routineWindows?.[ruleId] !== edited.routineWindows?.[ruleId]) checkAt = 0;
+              preferences = edited;
+              settingsChecked = true;
+              if (now < checkAt) return;
+              const admit: Parameters<typeof checkObservations>[3] = async (event) => {
+                const reminderPrompt =
+                  edited.prompts?.[observationEventTypes[event.phase]] ??
+                  (event.phase === 'day' ? routinePrompt : undefined);
+                const quota = await readQuota();
+                if (quota.status !== 'available') {
+                  return {
+                    retryAt: quota.retryAt,
+                    reason: quota.status === 'low' ? 'wake_deferred_quota_reset' : 'wake_deferred_quota_unknown',
+                  };
+                }
+                const address = await originalDM(target);
+                if (!address) return 'wake_pending_host';
+                if (signal.aborted || !eventActive(event)) return 'wake_rejected_stale';
+                const current = store.wake(event.opportunityId);
+                if (current?.admission === 'admitted') return 'duplicate_opportunity';
+                const id = observationId(event.opportunityId);
+                if (!inboundHas(address.session, id)) {
+                  const calendar =
+                    ruleId && !config.calendarAuthorized
+                      ? undefined
+                      : await readCalendarContact(
+                          calendarReader,
+                          event.phase,
+                          Date.now(),
+                          edited.timezone,
+                          calendarReader && AbortSignal.any([signal, AbortSignal.timeout(1000)]),
+                        );
+                  if (calendarReader && calendar?.status === 'unavailable' && !signal.aborted) {
+                    log.warn('Observations Calendar read unavailable');
+                  }
+                  if (signal.aborted || !eventActive(event)) return 'wake_rejected_stale';
+                  store.reserve(event, address.session.id);
+                  const submittedAt = Date.now();
+                  let workingNote: AugentNote | undefined;
+                  try {
+                    if (event.phase === 'morning')
+                      workingNote = morningAugentNote(event.phase, address.session.agent_group_id, address.session.id);
+                  } catch {
+                    log.warn('Observations working note unavailable');
+                  }
+                  await writeSessionMessage(target.augentId, address.session.id, {
+                    id,
+                    kind: 'webhook',
+                    timestamp: event.observedAt,
+                    platformId: address.group.platform_id,
+                    channelType: 'slack',
+                    content: JSON.stringify({
+                      source: OBSERVATIONS_SOURCE,
+                      event: event.phase === 'day' ? 'routineAwaken' : 'contact',
+                      payload: event,
+                      submittedAt: new Date(submittedAt).toISOString(),
+                      contact: observationContact(event, submittedAt, edited.timezone, calendar, workingNote),
+                      reminderPrompt,
+                    }),
+                  });
+                }
+                store.admit(event.opportunityId);
+                void requestWake(address.session, 'inbound-message').catch(() => {});
+                return 'wake_enqueued';
               };
-            }
-            const address = await originalDM(target);
-            if (!address) return 'wake_pending_host';
-            if (signal.aborted || !eventActive(event)) return 'wake_rejected_stale';
-            const current = store.wake(event.opportunityId);
-            if (current?.admission === 'admitted') return 'duplicate_opportunity';
-            const id = observationId(event.opportunityId);
-            if (!inboundHas(address.session, id)) {
-              const calendar = await readCalendarContact(
-                calendarReader,
-                event.phase,
-                Date.now(),
-                edited.timezone,
-                calendarReader && AbortSignal.any([signal, AbortSignal.timeout(1000)]),
-              );
-              if (calendarReader && calendar?.status === 'unavailable' && !signal.aborted) {
-                log.warn('Observations Calendar read unavailable');
-              }
-              if (signal.aborted || !eventActive(event)) return 'wake_rejected_stale';
-              store.reserve(event, address.session.id);
-              const submittedAt = Date.now();
-              let workingNote: AugentNote | undefined;
-              try {
-                workingNote = morningAugentNote(event.phase, address.session.agent_group_id, address.session.id);
-              } catch {
-                log.warn('Observations working note unavailable');
-              }
-              await writeSessionMessage(target.augentId, address.session.id, {
-                id,
-                kind: 'webhook',
-                timestamp: event.observedAt,
-                platformId: address.group.platform_id,
-                channelType: 'slack',
-                content: JSON.stringify({
-                  source: OBSERVATIONS_SOURCE,
-                  event: 'contact',
-                  payload: event,
-                  submittedAt: new Date(submittedAt).toISOString(),
-                  contact: observationContact(event, submittedAt, edited.timezone, calendar, workingNote),
-                  reminderPrompt,
-                }),
-              });
-            }
-            store.admit(event.opportunityId);
-            void requestWake(address.session, 'inbound-message').catch(() => {});
-            return 'wake_enqueued';
-          },
-        );
-        store.saveCheck(state, result && { ...result, type: 'check', role });
-        checkAt = result ? (result.nextAt ? Date.parse(result.nextAt) : Infinity) : (state.nextAt ?? 0);
-      },
-      1000,
-    ),
-  ];
+              const rule = ruleId && edited.routineWindows?.[ruleId];
+              // Missing window leaves an otherwise wired periodic target dormant.
+              if (ruleId && !rule) return;
+              const previousDue = state.nextAt;
+              const previousPlan = state.routinePlan;
+              const result = rule
+                ? await checkPeriodicRoutine(edited.timezone, rule, state, admit)
+                : await checkObservations({ ...edited, sleepTypeIds: config.sleepTypeIds }, state, readers!, admit);
+              if (result || state.nextAt !== previousDue || state.routinePlan !== previousPlan)
+                store.saveCheck(state, result && { ...result, type: 'check', role });
+              checkAt = result ? (result.nextAt ? Date.parse(result.nextAt) : Infinity) : (state.nextAt ?? 0);
+            },
+            1000,
+          ),
+        ];
 
   async function notify(id: string, address: NonNullable<Awaited<ReturnType<typeof originalDM>>>, reset: number) {
     if (!store.claimNotice(id)) return;
@@ -442,32 +454,38 @@ export function startObservationHost(
   };
 }
 
-let runtime: ReturnType<typeof startObservationHost> | undefined;
-registerMessageInterceptor((event) => runtime?.defer(event) ?? Promise.resolve(false));
+type Runtime = ReturnType<typeof startObservationHost>;
+const runtimes = new Map<string, Runtime>();
+registerMessageInterceptor(async (event) => {
+  for (const runtime of runtimes.values()) if (await runtime.defer(event)) return true;
+  return false;
+});
 registerDeliveryAction(
   'augents_observation_skip',
   async (content, session) => {
     const id = typeof content.observationId === 'string' && opportunityFromId(content.observationId);
-    if (id) runtime?.finish(id, session, 'skipped');
+    if (id) runtimes.get(session.id)?.finish(id, session, 'skipped');
   },
   unguarded('local Observations receipt scoped to an already admitted original DM'),
 );
 registerPostDeliveryHook((message, session) => {
   const id = opportunityFromId(message.inReplyTo);
-  if (id) runtime?.finish(id, session, 'posted');
+  if (id) runtimes.get(session.id)?.finish(id, session, 'posted');
 });
 onHostStart(({ deliveryAdapter, signal }) => {
-  const config = observationsConfig();
-  if (config) {
+  for (const config of observationRoutes()) {
     const calendar =
       config.calendar && process.platform === 'darwin' ? createEventKitCalendarReader(config.calendar) : undefined;
-    runtime = startObservationHost(config, deliveryAdapter, signal, calendar);
-    setObservationDeliveryPolicy(runtime.authorize);
+    runtimes.set(config.target.sessionId, startObservationHost(config, deliveryAdapter, signal, calendar));
   }
+  setObservationDeliveryPolicy(
+    (id, message, content, session) =>
+      runtimes.get(session.id)?.authorize(id, message, content, session) ?? Promise.resolve(false),
+  );
 });
 onHostShutdown(async () => {
-  const previous = runtime;
-  runtime = undefined;
+  const previous = [...runtimes.values()];
+  runtimes.clear();
   setObservationDeliveryPolicy(undefined);
-  await previous?.stop();
+  await Promise.all(previous.map((runtime) => runtime.stop()));
 });

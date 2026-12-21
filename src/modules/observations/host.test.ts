@@ -10,6 +10,7 @@ import type { InboundEvent } from '../../channels/adapter.js';
 const tests = vi.hoisted(() => ({
   root: '',
   readQuota: vi.fn(),
+  provider: vi.fn(),
   current: vi.fn(),
   latest: vi.fn(),
   wake: vi.fn(),
@@ -23,6 +24,13 @@ const target = {
   ownerUserId: 'slack:UTEST',
   platformId: 'slack:DTEST',
   instance: 'slack-example',
+};
+const friend = {
+  ...target,
+  augentId: 'ag-friend',
+  sessionId: 'sess-friend',
+  messagingGroupId: 'mg-friend',
+  platformId: 'slack:DFRIEND',
 };
 const session = {
   id: target.sessionId,
@@ -42,23 +50,33 @@ vi.mock('../../config.js', async (load) => {
 });
 vi.mock('../../db/container-configs.js', () => ({ getContainerConfig: async () => ({ provider: 'codex' }) }));
 vi.mock('../../db/messaging-groups.js', () => ({
-  getMessagingGroup: async () => ({
-    id: target.messagingGroupId,
-    platform_id: 'slack:DTEST',
+  getMessagingGroup: async (id: string) => ({
+    id,
+    platform_id: (id === friend.messagingGroupId ? friend : target).platformId,
     instance: 'slack-example',
     channel_type: 'slack',
     is_group: 0,
   }),
-  getMessagingGroupAgents: async () => [{ agent_group_id: target.augentId, session_mode: 'shared', threads: 1 }],
+  getMessagingGroupAgents: async (id: string) => [
+    { agent_group_id: (id === friend.messagingGroupId ? friend : target).augentId, session_mode: 'shared', threads: 1 },
+  ],
 }));
-vi.mock('../../db/sessions.js', () => ({ getSession: async () => session }));
+vi.mock('../../db/sessions.js', () => ({
+  getSession: async (id: string) =>
+    id === friend.sessionId
+      ? { ...session, id, agent_group_id: friend.augentId, messaging_group_id: friend.messagingGroupId }
+      : session,
+}));
 vi.mock('../../delivery.js', () => ({ registerDeliveryAction: vi.fn(), registerPostDeliveryHook: vi.fn() }));
 vi.mock('../../gateway-providers/index.js', () => ({
   getGatewayProvider: () => ({ readCodexQuota: tests.readQuota }),
   resetGatewayProvider: vi.fn(),
 }));
 vi.mock('../../observations/index.js', () => ({
-  createDeploymentATLProvider: () => ({ getATLCurrentState: tests.current, getATLLatestActivity: tests.latest }),
+  createDeploymentATLProvider: () => {
+    tests.provider();
+    return { getATLCurrentState: tests.current, getATLLatestActivity: tests.latest };
+  },
 }));
 vi.mock('../../request-wake.js', () => ({ requestWake: tests.wake }));
 vi.mock('../../router.js', () => ({ registerMessageInterceptor: vi.fn(), routeInbound: tests.replay }));
@@ -141,20 +159,21 @@ it('keeps the original DM and quota scheduling when the Calendar file is malform
     expect(tests.write.mock.calls[0]?.slice(0, 2)).toEqual([target.augentId, target.sessionId]);
     expect(tests.wake).toHaveBeenCalledWith(session, 'inbound-message');
     const contact = JSON.parse(message.content);
-    expect(contact.reminderPrompt).toBe('Synthetic daytime wording');
+    expect(contact.reminderPrompt).toBe(
+      '此为 Observations 模块的定期唤醒。请结合用户当前状态和上下文判断是否有联系用户的必要，或自行安排任务。下次例行检查时间见 nextCheckAt 字段。',
+    );
     expect(contact.submittedAt).toBe('2026-12-04T04:00:01.000Z');
     expect(contact.contact).toEqual({
-      source: 'observations',
-      event: 'contact',
-      eventType: 'daytimeCheckIn',
-      eventTime: '2026-12-03T20:00:01',
+      source: 'augents-observations',
+      event: 'routineAwaken',
+      eventTime: '12-03 20:00',
+      nextCheckAt: '12-03 20:30',
       timezone: 'America/Los_Angeles',
       payload: {
         aTimeLogger: {
           status: 'idle',
           checkedAt: '12-03 19:59',
-          lastActivityEndedAt: '12-03 19:00',
-          lastActivityType: 'Focus-Work',
+          lastActivity: { endedAt: '12-03 19:00', activityType: 'Focus-Work' },
         },
         appleCalendar: { status: 'unavailable' },
       },
@@ -269,7 +288,10 @@ it('reads Calendar only for admitted candidates and keeps the same schedule and 
         activity: { category: { id: 'sleep' }, startedAt: '2026-12-04T08:55:00Z', endedAt: '2026-12-04T15:20:00Z' },
       }));
       const notePath = path.join(tests.root, 'working-note.json');
-      fs.writeFileSync(notePath, JSON.stringify({ text: 'Current weekend deadline', updatedAt: '2026-12-04T15:29:00Z' }));
+      fs.writeFileSync(
+        notePath,
+        JSON.stringify({ text: 'Current weekend deadline', updatedAt: '2026-12-04T15:29:00Z' }),
+      );
       vi.stubEnv('NANOCLAW_AUGENT_NOTES_FILE', notePath);
       vi.stubEnv('NANOCLAW_AUGENT_NOTES_GROUP_ID', target.augentId);
       vi.stubEnv('NANOCLAW_AUGENT_NOTES_SESSION_ID', target.sessionId);
@@ -279,11 +301,13 @@ it('reads Calendar only for admitted candidates and keeps the same schedule and 
       expect(reader).toHaveBeenCalledTimes(2);
       const morning = JSON.parse(tests.write.mock.calls[2]?.[2].content);
       expect(morning.contact.payload.workingNote).toEqual({
-        text: 'Current weekend deadline', updatedAt: '2026-12-04T15:29:00Z',
+        text: 'Current weekend deadline',
+        updatedAt: '2026-12-04T15:29:00Z',
       });
       expect(bedtime.contact.payload).not.toHaveProperty('workingNote');
       expect(packet.contact.payload).not.toHaveProperty('workingNote');
       expect(morning.contact.eventType).toBe('morningGreeting');
+      expect(morning.contact).not.toHaveProperty('nextCheckAt');
       expect(morning.contact.payload.appleCalendar).toHaveProperty('status');
       return {
         nextAt,
@@ -315,3 +339,90 @@ it('reads Calendar only for admitted candidates and keeps the same schedule and 
     vi.useRealTimers();
   }
 });
+
+it.each([false, true])(
+  'keeps caretaker/periodic sources and original DMs separate even on overlapping ticks (friend calendar %s)',
+  async (authorized) => {
+    vi.useFakeTimers();
+    vi.clearAllMocks();
+    vi.setSystemTime(new Date('2026-12-04T03:00:00Z'));
+    fs.mkdirSync(tests.root, { recursive: true });
+    fs.writeFileSync(
+      path.join(tests.root, 'observations-settings.json'),
+      JSON.stringify({
+        timezone: 'America/Los_Angeles',
+        routineWindows: { friend: { windowStart: '19:00', windowEnd: '22:00' } },
+      }),
+    );
+    const settings = loadObservationSettings(tests.root);
+    const store = openObservationStore(path.join(tests.root, 'observations.sqlite'));
+    store.saveCheck({ morningComplete: '2026-12-03' });
+    store.close();
+    const status = () => ({
+      source: 'atimelogger-cloud',
+      availability: 'available',
+      readFrom: 'cloud',
+      observedAt: new Date().toISOString(),
+    });
+    tests.current.mockImplementation(async () => ({ ...status(), status: 'idle', timers: [] }));
+    tests.latest.mockImplementation(async () => ({ ...status(), status: 'empty', activity: null }));
+    const cal = vi.fn<ICloudCalendarReader>(async () => ({ status: 'available', events: [] }));
+    const wire = { deliver: vi.fn(async () => 'offline') };
+    const signal = new AbortController();
+    const periodic = startObservationHost(
+      { ruleId: 'friend', target: friend, sleepTypeIds: [], readSettings: settings, calendarAuthorized: authorized },
+      wire,
+      signal.signal,
+      cal,
+    );
+    expect(tests.provider).not.toHaveBeenCalled();
+    const caretaker = startObservationHost(
+      { target, sleepTypeIds: ['sleep'], readSettings: settings },
+      wire,
+      signal.signal,
+    );
+    try {
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(tests.current).toHaveBeenCalledTimes(1);
+      expect(tests.latest).toHaveBeenCalledTimes(1);
+      expect(cal).toHaveBeenCalledTimes(authorized ? 1 : 0);
+      expect(tests.write).toHaveBeenCalledTimes(2);
+      const packets = tests.write.mock.calls.map(([group, s, msg]) => ({
+        group,
+        s,
+        p: JSON.parse(msg.content),
+        dm: msg.platformId,
+      }));
+      const a = packets.find((x) => x.group === target.augentId)!;
+      const b = packets.find((x) => x.group === friend.augentId)!;
+      expect(a).toMatchObject({
+        s: target.sessionId,
+        dm: target.platformId,
+        p: { event: 'routineAwaken', contact: { payload: { aTimeLogger: { status: 'idle' } } } },
+      });
+      expect(b).toMatchObject({
+        s: friend.sessionId,
+        dm: friend.platformId,
+        p: { event: 'routineAwaken', contact: { nextCheckAt: '12-04 19:00' } },
+      });
+      expect(b.p.contact.payload).toEqual(authorized ? { appleCalendar: { status: 'noActiveEvent' } } : {});
+      expect(JSON.stringify(b.p)).not.toContain('atimelogger-cloud');
+      const message = { kind: 'chat', platformId: target.platformId, channelType: 'slack', threadId: null };
+      const text = { observationDecision: 'send', text: 'Fixture reply' };
+      expect(await periodic.authorize(b.p.payload.opportunityId, message, text, session)).toBe(false);
+      expect(await caretaker.authorize(a.p.payload.opportunityId, message, text, session)).toBe(true);
+      expect(
+        await periodic.authorize(b.p.payload.opportunityId, { ...message, platformId: friend.platformId }, text, {
+          ...session,
+          id: friend.sessionId,
+          agent_group_id: friend.augentId,
+          messaging_group_id: friend.messagingGroupId,
+        }),
+      ).toBe(true);
+    } finally {
+      await Promise.all([periodic.stop(), caretaker.stop()]);
+      vi.useRealTimers();
+      fs.rmSync(tests.root, { recursive: true, force: true });
+    }
+  },
+);

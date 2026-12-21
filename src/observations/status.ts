@@ -12,7 +12,7 @@ export interface StatusLabels {
 
 const defaults: Required<StatusLabels> = {
   phases: { day: '日间', morning: '晨间', bedtime: '晚间', quiet: '静默' },
-  states: { running: '专注中', idle: '空闲', paused: '专注暂停', unknown: '未知' },
+  states: { not_sampled: '按时间检查', running: '专注中', idle: '空闲', paused: '专注暂停', unknown: '未知' },
   outcomes: {
     wake_enqueued: '唤醒 {role}',
     duplicate_opportunity: '本轮已交接 {role}',
@@ -29,7 +29,7 @@ const defaults: Required<StatusLabels> = {
     atl_authorization_paused: 'ATL 授权不可用',
     wake_admission_uncertain: '交接结果待确认',
     wake_rejected_window_ending: '窗口将结束，跳过',
-    activity_grace_period: '宽限期内，继续观察',
+    focus_under_threshold: '连续专注未满一小时，跳过',
     sleep_confirmed_quiet: '进入静默',
     sleep_running: '用户睡眠中，延后复查',
     sleep_paused: '睡眠计时已暂停，继续观察',

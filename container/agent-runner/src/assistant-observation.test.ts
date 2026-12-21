@@ -32,7 +32,7 @@ test('an observation uses the existing continuation and one raw reply to the tru
   };
   const id = observationId(packet.opportunityId);
   const contact = {
-    source: 'observations',
+    source: 'augents-observations',
     event: 'contact',
     eventType: 'morningGreeting',
     eventTime: '2026-12-04T08:30:00',
@@ -50,7 +50,7 @@ test('an observation uses the existing continuation and one raw reply to the tru
     'webhook',
     packet.observedAt,
     JSON.stringify({
-      source: 'observations',
+      source: 'augents-observations',
       event: 'contact',
       payload: packet,
       contact,
@@ -128,23 +128,23 @@ test('consecutive reminders can each be skipped based on the original conversati
       opportunityId,
       phase,
       source: 'atimelogger-cloud',
-      reason: bedtime ? 'bedtime_sleep_timer_missing' : 'activity_grace_elapsed',
+      reason: bedtime ? 'bedtime_sleep_timer_missing' : 'routine_awaken',
       observedAt: iso(now - 1000),
       expiresAt: iso(now + 150_000),
-      ...(!bedtime && { endedAt: iso(now - 3600_000) }),
+      ...(!bedtime && { nextCheckAt:iso(now+1800_000),endedAt: iso(now - 3600_000) }),
       status: seq === 4 ? 'paused' : 'idle',
     };
     const contact = {
-      source: 'observations',
-      event: 'contact',
-      eventType: bedtime ? 'bedtimeCheckIn' : 'daytimeCheckIn',
+      source: 'augents-observations',
+      event: bedtime ? 'contact' : 'routineAwaken',
+      ...(bedtime ? {eventType:'bedtimeCheckIn'}:{nextCheckAt:'12-04 16:00'}),
       eventTime: '2026-12-04T15:30:00',
       timezone: 'America/Los_Angeles',
       payload: {
         aTimeLogger: {
           status: payload.status,
           checkedAt: '12-04 15:29',
-          ...(!bedtime && { lastActivityEndedAt: '12-04 14:29' }),
+          ...(!bedtime && { lastActivity: {endedAt:'12-04 14:29'} }),
         },
         ...(!bedtime && { appleCalendar: { status: 'unavailable' } }),
       },
@@ -155,7 +155,7 @@ test('consecutive reminders can each be skipped based on the original conversati
       seq,
       'webhook',
       payload.observedAt,
-      JSON.stringify({ source: 'observations', event: 'contact', payload, contact }),
+      JSON.stringify({ source: 'augents-observations', event: contact.event, payload, contact }),
     );
     return id;
   };

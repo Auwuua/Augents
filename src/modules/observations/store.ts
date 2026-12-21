@@ -67,7 +67,7 @@ export function openObservationStore(file: string) {
     close() {
       db.close();
     },
-    readSchedule: () => get<LiveScheduleState>('schedule') ?? {},
+    readSchedule: (): LiveScheduleState => get<LiveScheduleState>('schedule') ?? {},
     saveCheck: (state: LiveScheduleState, entry?: ObservationStatusEntry) => save(state, entry),
     wake,
     reserve(event: ObservationEvent, session: string) {

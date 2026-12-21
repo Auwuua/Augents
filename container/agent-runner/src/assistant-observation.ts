@@ -1,14 +1,16 @@
 /** Private Assistant deployment: Host-originated observations share the DM thread. */
-const OBSERVATIONS_SOURCE = 'observations';
+export const OBSERVATIONS_SOURCE = 'augents-observations';
 const prefix = 'augents-observation:';
 const validOpportunity = /^(?:morning-\d{4}-\d{2}-\d{2}|(?:day|bedtime)-\d{13})$/;
 const reasons = {
   morning: 'morning_sleep_interval_ended',
-  day: 'activity_grace_elapsed',
+  day: 'routine_awaken',
   bedtime: 'bedtime_sleep_timer_missing',
 } as const;
 
 export type ObservationPhase = keyof typeof reasons;
+export type ObservationActivityType = 'Focus-Study' | 'Focus-Work' | 'Focus-Other' | 'Exercise' | 'Sleep';
+
 export interface ObservationEvent {
   opportunityId: string;
   phase: ObservationPhase;
@@ -17,6 +19,10 @@ export interface ObservationEvent {
   observedAt: string;
   status: string;
   endedAt?: string;
+  lastActivityType?: ObservationActivityType;
+  /** Private admission data; never serialized into the model-facing payload verbatim. */
+  activeTimers?: { activityType: ObservationActivityType; startedAt: string; elapsedMinutes: number }[];
+  nextCheckAt?: string;
   expiresAt: string;
 }
 export function observationId(opportunity: string): string {
@@ -28,7 +34,7 @@ export function opportunityFromId(id: string | null | undefined): string | undef
   const opportunity = id.slice(prefix.length);
   return validOpportunity.test(opportunity) ? opportunity : undefined;
 }
-export function mayRemindDuringDay(status: string): boolean {
+export function isIdleOrPaused(status: string): boolean {
   return status === 'idle' || status === 'paused';
 }
 export function validObservation(event: ObservationEvent): boolean {
@@ -37,20 +43,33 @@ export function validObservation(event: ObservationEvent): boolean {
     !validOpportunity.test(event.opportunityId) ||
     !Object.hasOwn(reasons, event.phase) ||
     !event.opportunityId.startsWith(event.phase + '-') ||
-    reasons[event.phase] !== event.reason ||
-    event.source !== 'atimelogger-cloud' ||
-    !['idle', 'running', 'paused'].includes(event.status)
+    reasons[event.phase] !== event.reason
   )
     return false;
   const observed = Date.parse(event.observedAt);
   const expires = Date.parse(event.expiresAt);
-  const ended = event.endedAt ? Date.parse(event.endedAt) : undefined;
-  return (
-    expires > observed &&
-    expires <= observed + 180_000 &&
-    (event.phase === 'bedtime' ? ended === undefined : ended !== undefined && ended < expires) &&
-    (event.phase !== 'day' || mayRemindDuringDay(event.status))
-  );
+  if (!(expires > observed && expires <= observed + 180_000)) return false;
+  if (event.phase === 'day') {
+    if (!(Date.parse(event.nextCheckAt ?? '') > observed)) return false;
+    if (event.source === 'clock') return event.status === 'not_sampled' && !event.endedAt && !event.activeTimers;
+    if (event.source !== 'atimelogger-cloud') return false;
+    if (isIdleOrPaused(event.status))
+      return !event.activeTimers && (!event.endedAt || Date.parse(event.endedAt) <= observed);
+    return (
+      event.status === 'running' &&
+      !event.endedAt &&
+      !!event.activeTimers?.length &&
+      event.activeTimers.every(
+        (t) =>
+          ['Focus-Study', 'Focus-Work', 'Focus-Other'].includes(t.activityType) &&
+          Date.parse(t.startedAt) <= observed &&
+          Number.isInteger(t.elapsedMinutes) &&
+          t.elapsedMinutes >= 60,
+      )
+    );
+  }
+  if (event.source !== 'atimelogger-cloud' || !['idle', 'running', 'paused'].includes(event.status)) return false;
+  return event.phase === 'bedtime' ? !event.endedAt : Date.parse(event.endedAt ?? '') < expires;
 }
 
 type MailboxEvent = { id: string; kind: string; content: string; trigger: number };
@@ -69,7 +88,7 @@ export function usableObservation(row: MailboxEvent, now = Date.now()): boolean 
     const event: ObservationEvent = content.payload;
     return (
       content.source === OBSERVATIONS_SOURCE &&
-      content.event === 'contact' &&
+      content.event === (event.phase === 'day' ? 'routineAwaken' : 'contact') &&
       (content.reminderPrompt === undefined ||
         (typeof content.reminderPrompt === 'string' &&
           !!content.reminderPrompt.trim() &&

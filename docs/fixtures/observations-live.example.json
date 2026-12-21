@@ -1,6 +1,7 @@
 {
-  "sleepTypeIds": ["SYNTHETIC_SLEEP_CATEGORY"],
-  "graceMinutes": 30,
+  "sleepTypeIds": [
+    "SYNTHETIC_SLEEP_CATEGORY"
+  ],
   "preferencesFile": "observations-settings.json",
   "target": {
     "augentId": "ag-example",
@@ -14,5 +15,6 @@
   "quota": {
     "minimumRemainingPercent": 2
   },
-  "slackLabelsFile": "observations-slack-labels.json"
+  "slackLabelsFile": "observations-slack-labels.json",
+  "routineTargets": []
 }

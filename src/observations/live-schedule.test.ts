@@ -17,7 +17,7 @@ it('migrates the selected timezone and hot-loads valid overrides with a Los Ange
   const legacy = path.join(folder, 'observation-settings.json');
   const invalid = vi.fn();
   const previous =
-    '{"morningStart":"08:30","dayEnd":"22:00","bedtimeStart":"22:45","graceRecheckDelayMinutes":5,"prompts":{"daytimeCheckIn":"Keep the wording"}}';
+    '{"morningStart":"08:30","dayEnd":"22:00","bedtimeStart":"22:45","graceRecheckDelayMinutes":5,"prompts":{"routineAwaken":"Keep the wording"}}';
   try {
     expect(() => loadObservationSettings(folder)).toThrow('Missing Observations settings file');
     fs.writeFileSync(legacy, previous);
@@ -27,14 +27,13 @@ it('migrates the selected timezone and hot-loads valid overrides with a Los Ange
       morningStart: '08:30',
       dayEnd: '22:00',
       bedtimeStart: '22:45',
-      graceRecheckDelayMinutes: 5,
-      prompts: { daytimeCheckIn: 'Keep the wording' },
+      prompts: { routineAwaken: 'Keep the wording' },
     });
     expect(fs.readFileSync(legacy, 'utf8')).toBe(previous);
     const migrated = fs.readFileSync(file, 'utf8');
     for (const timezone of ['Not/AZone', '+08:00', undefined]) {
       fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(migrated), timezone, graceMinutes: 20 }));
-      expect(read()).toMatchObject({ timezone: 'America/Los_Angeles', graceMinutes: 20 });
+      expect(read()).toMatchObject({ timezone: 'America/Los_Angeles' });
       expect(loadObservationSettings(folder, { legacyTimezone: 'UTC' })().timezone).toBe('America/Los_Angeles');
     }
     expect(invalid).not.toHaveBeenCalled();
@@ -50,16 +49,15 @@ it('reloads valid settings and keeps the last valid edit through a partial save'
   const file = path.join(folder, 'observation-settings.json');
   const invalid = vi.fn();
   try {
-    const prompts = { morningGreeting: 'Morning', daytimeCheckIn: 'Daytime', bedtimeCheckIn: 'Bedtime' };
+    const prompts = { morningGreeting: 'Morning', routineAwaken: 'Daytime', bedtimeCheckIn: 'Bedtime' };
     fs.writeFileSync(file, JSON.stringify({ morningStart: '08:00', graceMinutes: 20, prompts }));
-    const read = readObservationPreferences(file, { morningStart: '07:30', graceMinutes: 30 }, invalid);
+    const read = readObservationPreferences(file, { morningStart: '07:30' }, invalid);
     const first = read();
     expect(first).toMatchObject({
       timezone: 'America/Los_Angeles',
       morningStart: '08:00',
       dayEnd: '00:00',
       bedtimeStart: '00:15',
-      graceMinutes: 20,
       prompts,
     });
     fs.writeFileSync(file, '{"morningStart":');
@@ -68,7 +66,7 @@ it('reloads valid settings and keeps the last valid edit through a partial save'
     expect(invalid).toHaveBeenCalledTimes(1);
     fs.writeFileSync(
       file,
-      '{"morningStart":"08:15","dayEnd":"22:30","bedtimeStart":"23:15","graceMinutes":10,"prompts":{"daytimeCheckIn":"Updated"},"timezone":"Asia/Tokyo"}',
+      '{"morningStart":"08:15","dayEnd":"22:30","bedtimeStart":"23:15","graceMinutes":10,"prompts":{"routineAwaken":"Updated"},"timezone":"Asia/Tokyo"}',
     );
     const revised = read();
     expect(revised).toMatchObject({
@@ -76,8 +74,7 @@ it('reloads valid settings and keeps the last valid edit through a partial save'
       morningStart: '08:15',
       dayEnd: '22:30',
       bedtimeStart: '23:15',
-      graceMinutes: 10,
-      prompts: { daytimeCheckIn: 'Updated' },
+      prompts: { routineAwaken: 'Updated' },
     });
     fs.writeFileSync(file, '{"morningStart":"08:15","dayEnd":"00:30","bedtimeStart":"23:15"}');
     expect(read()).toBe(revised);
@@ -203,22 +200,21 @@ it('uses the local morning time after the spring clock change', () => {
   expect(liveWindow(Date.parse('2026-03-08T08:00:00-07:00'), settings.timezone, state, timing).phase).toBe('morning');
 });
 
-it('rechecks one minute after any-category grace and allows independent day slots for unchanged ATL', async () => {
+it('admits immediately on fresh idle and keeps independent 30-minute slots after restart', async () => {
   const t = timeline('2026-12-03T20:00:00-08:00');
   const state: LiveScheduleState = { morningComplete: '2026-12-03' };
-  expect(await t.check(state)).toMatchObject({ outcome: 'activity_grace_period', nextAt: '2026-12-04T04:01:00.000Z' });
-  t.at('2026-12-03T20:01:00-08:00');
+
   expect(await t.check(state)).toMatchObject({ outcome: 'wake_enqueued' });
   const afterRestart = JSON.parse(JSON.stringify(state)) as LiveScheduleState;
   expect(await t.check(afterRestart)).toBeUndefined();
-  t.at('2026-12-03T20:31:00-08:00');
+  t.at('2026-12-03T20:30:00-08:00');
   expect(await t.check(afterRestart)).toMatchObject({ outcome: 'wake_enqueued' });
   expect(t.admitted).toHaveLength(2);
   expect(t.admitted[0].endedAt).toBe(t.admitted[1].endedAt);
   expect(t.admitted[0].opportunityId).not.toBe(t.admitted[1].opportunityId);
 });
 
-it('uses configured first checks, per-phase intervals, and the daytime grace recheck delay', async () => {
+it('uses configured first checks and per-phase intervals without an activity-end delay', async () => {
   const t = timeline('2026-12-04T00:15:00-08:00', {
     morningStart: '08:00',
     bedtimeStart: '00:25',
@@ -254,10 +250,10 @@ it('uses configured first checks, per-phase intervals, and the daytime grace rec
   t.interval('2026-12-04T08:15:00-08:00', '2026-12-04T08:30:00-08:00');
   expect(await t.check(state)).toMatchObject({
     phase: 'day',
-    outcome: 'activity_grace_period',
-    nextAt: '2026-12-04T16:53:00.000Z',
+    outcome: 'wake_enqueued',
+    nextAt: '2026-12-04T17:02:00.000Z',
   });
-  t.at('2026-12-04T08:53:00-08:00');
+  t.at('2026-12-04T09:02:00-08:00');
   expect(await t.check(state)).toMatchObject({ phase: 'day', outcome: 'wake_enqueued' });
 });
 
@@ -290,7 +286,7 @@ it('handles all daytime timers by status, even with an old quiet checkpoint', as
   expect(liveWindow(Date.parse('2026-12-06T00:15:00-08:00'), settings.timezone, state).phase).toBe('bedtime');
 });
 
-it('applies idle grace to a paused daytime timer and retains the ATL status in the reminder', async () => {
+it('admits a paused daytime timer on the scan and retains the observed status', async () => {
   const t = timeline('2026-12-05T11:30:00-08:00', { graceMinutes: 20 });
   const state: LiveScheduleState = { morningComplete: '2026-12-05' };
   t.timer('paused', 'sleep');
@@ -298,21 +294,18 @@ it('applies idle grace to a paused daytime timer and retains the ATL status in t
   expect(await t.check(state)).toMatchObject({
     phase: 'day',
     status: 'paused',
-    outcome: 'activity_grace_period',
-    nextAt: '2026-12-05T19:33:00.000Z',
+    outcome: 'wake_enqueued',
+    nextAt: '2026-12-05T20:00:00.000Z',
   });
-  expect(t.admitted).toHaveLength(0);
-  t.at('2026-12-05T11:33:00-08:00');
-  expect(await t.check(state)).toMatchObject({ phase: 'day', status: 'paused', outcome: 'wake_enqueued' });
   expect(t.admitted).toHaveLength(1);
   expect(t.admitted[0]).toMatchObject({
-    reason: 'activity_grace_elapsed',
+    reason: 'routine_awaken',
     status: 'paused',
     lastActivityType: 'Focus-Other',
     endedAt: '2026-12-05T11:12:00-08:00',
   });
   expect(validObservation(t.admitted[0]!)).toBe(true);
-  expect(t.readers.latest).toHaveBeenCalledTimes(2);
+  expect(t.readers.latest).toHaveBeenCalledTimes(1);
   expect(t.readers.latestSleep).not.toHaveBeenCalled();
 });
 

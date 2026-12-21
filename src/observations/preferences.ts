@@ -1,9 +1,30 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+export const routinePrompt =
+  '此为 Observations 模块的定期唤醒。请结合用户当前状态和上下文判断是否有联系用户的必要，或自行安排任务。下次例行检查时间见 nextCheckAt 字段。';
+
+export interface RoutineWindow {
+  windowStart: string;
+  windowEnd: string;
+  intervalMinutes: number;
+}
+export function parseRoutineWindow(value: unknown): RoutineWindow {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid periodic routine window');
+  const { windowStart, windowEnd, intervalMinutes = 180 } = value as Partial<RoutineWindow>;
+  if (
+    !localTime(windowStart) ||
+    !localTime(windowEnd) ||
+    windowStart === windowEnd ||
+    !Number.isInteger(intervalMinutes) ||
+    intervalMinutes < 1
+  )
+    throw new Error('Invalid periodic routine window');
+  return { windowStart, windowEnd, intervalMinutes };
+}
 export const observationEventTypes = {
   morning: 'morningGreeting',
-  day: 'daytimeCheckIn',
+  day: 'routineAwaken',
   bedtime: 'bedtimeCheckIn',
 } as const;
 
@@ -17,11 +38,10 @@ export interface ObservationTiming {
   dayIntervalMinutes: number;
   morningIntervalMinutes: number;
   bedtimeIntervalMinutes: number;
-  graceMinutes: number;
-  graceRecheckDelayMinutes: number;
 }
 
 export interface ObservationPreferences extends ObservationTiming {
+  routineWindows?: Record<string, RoutineWindow>;
   prompts?: Partial<Record<ObservationEventType, string>>;
 }
 
@@ -38,8 +58,6 @@ export const defaultObservationTiming: Readonly<ObservationTiming> = {
   dayIntervalMinutes: 30,
   morningIntervalMinutes: 15,
   bedtimeIntervalMinutes: 15,
-  graceMinutes: 30,
-  graceRecheckDelayMinutes: 1,
 };
 
 function localTime(value: unknown): value is string {
@@ -59,11 +77,22 @@ function parsePreferences(raw: string, fallback: ObservationTiming): Observation
     dayIntervalMinutes = fallback.dayIntervalMinutes,
     morningIntervalMinutes = fallback.morningIntervalMinutes,
     bedtimeIntervalMinutes = fallback.bedtimeIntervalMinutes,
-    graceMinutes = fallback.graceMinutes,
-    graceRecheckDelayMinutes = fallback.graceRecheckDelayMinutes,
-    prompts,
+    prompts: rawPrompts,
+    routineWindows,
     timezone,
   } = JSON.parse(raw);
+  // Preserve existing morning/bedtime settings without inheriting retired daytime contact wording.
+  const prompts =
+    rawPrompts && typeof rawPrompts === 'object' && !Array.isArray(rawPrompts)
+      ? Object.fromEntries(Object.entries(rawPrompts).filter(([k]) => k !== 'daytimeCheckIn'))
+      : rawPrompts;
+  if (
+    routineWindows !== undefined &&
+    (!routineWindows || typeof routineWindows !== 'object' || Array.isArray(routineWindows))
+  )
+    throw new Error('Invalid routineWindows');
+  const windows =
+    routineWindows && Object.fromEntries(Object.entries(routineWindows).map(([k, v]) => [k, parseRoutineWindow(v)]));
   if (
     !localTime(morningStart) ||
     !localTime(dayEnd) ||
@@ -73,10 +102,6 @@ function parsePreferences(raw: string, fallback: ObservationTiming): Observation
     [dayIntervalMinutes, morningIntervalMinutes, bedtimeIntervalMinutes].some(
       (minutes) => !Number.isFinite(minutes) || minutes <= 0,
     ) ||
-    !Number.isFinite(graceMinutes) ||
-    graceMinutes < 0 ||
-    !Number.isFinite(graceRecheckDelayMinutes) ||
-    graceRecheckDelayMinutes < 0 ||
     (prompts !== undefined &&
       (!prompts ||
         typeof prompts !== 'object' ||
@@ -94,9 +119,8 @@ function parsePreferences(raw: string, fallback: ObservationTiming): Observation
     dayIntervalMinutes,
     morningIntervalMinutes,
     bedtimeIntervalMinutes,
-    graceMinutes,
-    graceRecheckDelayMinutes,
     prompts,
+    ...(windows && { routineWindows: windows }),
     timezone: observationTimezone(timezone),
   };
 }
@@ -157,7 +181,7 @@ const legacySettingsName = 'observation-settings.json';
 
 export function loadObservationSettings(
   deployment: string,
-  options: { preferencesFile?: string; legacyTimezone?: unknown; graceMinutes?: number } = {},
+  options: { preferencesFile?: string; legacyTimezone?: unknown } = {},
   onInvalid: (error: unknown) => void = () => {},
 ): () => ObservationSettings {
   const referenced = path.resolve(deployment, options.preferencesFile ?? legacySettingsName);
@@ -166,7 +190,6 @@ export function loadObservationSettings(
   const legacy = referenced === file ? path.join(directory, legacySettingsName) : referenced;
   const fallback = {
     ...defaultObservationTiming,
-    graceMinutes: options.graceMinutes ?? defaultObservationTiming.graceMinutes,
   };
   const parse = (raw: string) => parsePreferences(raw, fallback);
 

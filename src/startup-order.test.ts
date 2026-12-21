@@ -67,6 +67,12 @@ vi.mock('./channels/index.js', () => ({}));
 vi.mock('./modules/index.js', () => ({}));
 vi.mock('./cli/commands/index.js', () => ({}));
 vi.mock('./cli/delivery-action.js', () => ({}));
+// Keep unrelated tool registrations out of this Host-startup test's synthetic DB.
+vi.mock('./augent-notes-delivery.js', () => ({}));
+vi.mock('./augent-files-delivery.js', () => ({}));
+vi.mock('./augent-atl-host.js', () => ({}));
+vi.mock('./augent-calendar-host.js', () => ({}));
+vi.mock('./augent-workspace-delete-host.js', () => ({}));
 vi.mock('./cli/socket-server.js', () => ({ startCliServer: state.ready, stopCliServer: vi.fn() }));
 vi.mock('./log.js', () => ({ log: { info: vi.fn(), error: vi.fn(), warn: state.warn, fatal: vi.fn() } }));
 vi.mock('./channels/channel-registry.js', () => ({

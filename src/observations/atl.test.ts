@@ -86,6 +86,20 @@ describe('ATL current state', () => {
     expect(f.fetch.mock.calls[0][1]).toMatchObject({ method: 'GET', redirect: 'error' });
   });
 
+  it('uses the reopened segment, not the old timer age; no history query', async () => {
+    const f = apiFixture();
+    const previousEnd = Date.parse('2026-12-02T08:00:00Z') / 1000,
+      resume = previousEnd + 120;
+    f.set('/api/activities', {
+      activities: [{ ...RUNNING, intervals: [{ to: previousEnd }, { from: resume, to: null }] }],
+    });
+    expect((await f.provider.getATLCurrentState()).timers[0]?.eventAt).toBe(new Date(resume * 1000).toISOString());
+    expect(f.paths()).toEqual(['/api/activities', '/api/types']);
+    const g = apiFixture();
+    g.set('/api/activities', { activities: [{ ...RUNNING, intervals: [{ to: previousEnd }] }] });
+    expect((await g.provider.getATLCurrentState()).timers[0]?.eventAt).toBeNull();
+  });
+
   it('keeps paused as a separate state and allows an absent event timestamp', async () => {
     const f = apiFixture();
     f.set('/api/activities', { activities: [{ ...PAUSED, intervals: null, start: null }] });

@@ -9,6 +9,9 @@ import { log } from '../../log.js';
 import { parseEventKitCalendarConfig, type EventKitCalendarConfig } from '../../observations/eventkit-calendar.js';
 
 export interface ObservationsConfig {
+  /** Absent on the legacy caretaker route. Periodic routes never read ATL. */
+  ruleId?: string;
+  calendarAuthorized?: boolean;
   sleepTypeIds: readonly string[];
   readSettings: () => ObservationSettings;
   scheduleEnabled?: boolean;
@@ -26,7 +29,7 @@ export interface ObservationsConfig {
   calendar?: EventKitCalendarConfig;
   slack?: { webhook: URL; labelsFile?: string };
 }
-let loaded: ObservationsConfig | null | undefined;
+let loaded: ObservationsConfig[] | undefined;
 
 function calendarConfig(root: string, setting: unknown): EventKitCalendarConfig | undefined {
   if (setting === undefined) return;
@@ -43,28 +46,9 @@ function calendarConfig(root: string, setting: unknown): EventKitCalendarConfig 
   }
 }
 
-export function observationsConfig(): ObservationsConfig | null {
-  if (loaded !== undefined) return loaded;
-  const env = readEnvFile(['NANOCLAW_OBSERVATIONS_CONFIG', 'OBSERVATIONS_SLACK_WEBHOOK']);
-  const name = process.env.NANOCLAW_OBSERVATIONS_CONFIG ?? env.NANOCLAW_OBSERVATIONS_CONFIG;
-  if (!name) return (loaded = null);
-  const root = getDeploymentRoot();
-  const raw = JSON.parse(fs.readFileSync(path.resolve(root, name), 'utf8'));
-  const {
-    target,
-    timezone,
-    sleepTypeIds,
-    graceMinutes,
-    quota,
-    leanCodex,
-    reminderPolicy,
-    preferencesFile,
-    calendarFile,
-    logFeed,
-    scheduleEnabled,
-  } = raw;
-  if (
-    !target ||
+function validTarget(target: ObservationsConfig['target']) {
+  return (
+    target &&
     [
       target.augentId,
       target.messagingGroupId,
@@ -72,13 +56,40 @@ export function observationsConfig(): ObservationsConfig | null {
       target.ownerUserId,
       target.platformId,
       target.instance,
-    ].some((value) => typeof value !== 'string' || !value.trim()) ||
-    !target.ownerUserId.startsWith('slack:') ||
-    !/^slack:D[A-Z0-9]+$/.test(target.platformId) ||
-    !Array.isArray(sleepTypeIds) ||
-    !sleepTypeIds.length ||
-    sleepTypeIds.some((id) => typeof id !== 'string' || !id.trim()) ||
-    (graceMinutes !== undefined && (!Number.isFinite(graceMinutes) || graceMinutes < 0)) ||
+    ].every((v) => typeof v === 'string' && !!v.trim()) &&
+    target.ownerUserId.startsWith('slack:') &&
+    /^slack:D[A-Z0-9]+$/.test(target.platformId)
+  );
+}
+
+export function observationRoutes(): ObservationsConfig[] {
+  if (loaded !== undefined) return loaded;
+  const env = readEnvFile(['NANOCLAW_OBSERVATIONS_CONFIG', 'OBSERVATIONS_SLACK_WEBHOOK']);
+  const name = process.env.NANOCLAW_OBSERVATIONS_CONFIG ?? env.NANOCLAW_OBSERVATIONS_CONFIG;
+  if (!name) return (loaded = []);
+  const root = getDeploymentRoot();
+  const raw = JSON.parse(fs.readFileSync(path.resolve(root, name), 'utf8'));
+  const {
+    target,
+    timezone,
+    sleepTypeIds,
+    quota,
+    leanCodex,
+    reminderPolicy,
+    preferencesFile,
+    calendarFile,
+    logFeed,
+    scheduleEnabled,
+    routineTargets = [],
+  } = raw;
+  if (
+    !Array.isArray(routineTargets) ||
+    (!target && routineTargets.length === 0) ||
+    (target &&
+      (!validTarget(target) ||
+        !Array.isArray(sleepTypeIds) ||
+        !sleepTypeIds.length ||
+        sleepTypeIds.some((id: unknown) => typeof id !== 'string' || !id.trim()))) ||
     (scheduleEnabled !== undefined && typeof scheduleEnabled !== 'boolean') ||
     (logFeed !== undefined && typeof logFeed !== 'boolean') ||
     (leanCodex !== undefined && typeof leanCodex !== 'boolean') ||
@@ -99,23 +110,58 @@ export function observationsConfig(): ObservationsConfig | null {
   ) {
     throw new Error('Invalid Observations Codex quota configuration.');
   }
-  const webhook = logFeed === true
-    ? (process.env.OBSERVATIONS_SLACK_WEBHOOK ?? env.OBSERVATIONS_SLACK_WEBHOOK)
-    : undefined;
+  const webhook =
+    logFeed === true ? (process.env.OBSERVATIONS_SLACK_WEBHOOK ?? env.OBSERVATIONS_SLACK_WEBHOOK) : undefined;
   const labelsFile = typeof raw.slackLabelsFile === 'string' && path.resolve(root, raw.slackLabelsFile);
-  const calendar = calendarConfig(root, calendarFile);
-  loaded = {
-    target,
-    sleepTypeIds,
-    scheduleEnabled,
-    readSettings: loadObservationSettings(root, { preferencesFile, legacyTimezone: timezone, graceMinutes }, () =>
-      log.warn('Invalid observations-settings.json; using last valid settings'),
-    ),
-    quota,
-    leanCodex,
-    reminderPolicy,
-    ...(calendar && { calendar }),
-    ...(webhook && { slack: { webhook: slackWebhook(webhook), ...(labelsFile && { labelsFile }) } }),
-  };
-  return loaded;
+  const readSettings = loadObservationSettings(root, { preferencesFile, legacyTimezone: timezone }, () =>
+    log.warn('Invalid observations-settings.json; using last valid settings'),
+  );
+  const routes: ObservationsConfig[] = [];
+  if (target)
+    routes.push({
+      target,
+      sleepTypeIds,
+      scheduleEnabled,
+      readSettings,
+      quota,
+      leanCodex,
+      reminderPolicy,
+      calendar: calendarConfig(root, calendarFile),
+      ...(webhook && { slack: { webhook: slackWebhook(webhook), ...(labelsFile && { labelsFile }) } }),
+    });
+  for (const route of routineTargets) {
+    if (
+      !route ||
+      !validTarget(route.target) ||
+      (route.scheduleEnabled !== undefined && typeof route.scheduleEnabled !== 'boolean') ||
+      typeof route.ruleId !== 'string' ||
+      !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(route.ruleId) ||
+      routes.some(
+        (r) =>
+          r.ruleId === route.ruleId ||
+          r.target.augentId === route.target.augentId ||
+          r.target.sessionId === route.target.sessionId ||
+          r.target.messagingGroupId === route.target.messagingGroupId ||
+          (r.target.instance === route.target.instance && r.target.platformId === route.target.platformId),
+      )
+    )
+      throw new Error('Invalid or overlapping Observations routine target.');
+    routes.push({
+      target: route.target,
+      ruleId: route.ruleId,
+      sleepTypeIds: [],
+      readSettings,
+      scheduleEnabled: route.scheduleEnabled,
+      quota,
+      calendarAuthorized: route.calendarFile !== undefined,
+      calendar: calendarConfig(root, route.calendarFile),
+    });
+  }
+  return (loaded = routes);
+}
+
+// Other existing modules use this accessor for caretaker-only tools/permissions. Do
+// not silently grant those capabilities to a new periodic-only route.
+export function observationsConfig(): ObservationsConfig | null {
+  return observationRoutes().find((r) => r.ruleId === undefined) ?? null;
 }

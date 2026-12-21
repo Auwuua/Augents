@@ -1,7 +1,7 @@
 import { formatLocalStamp, localClockMillis as local } from '../timezone.js';
 import type { ATLCurrentState, ATLLatestActivity } from './atl.js';
-import { mayRemindDuringDay, observationActivityType, type ObservationEvent, type ObservationPhase } from './event.js';
-import { defaultObservationTiming, type ObservationTiming } from './preferences.js';
+import { isIdleOrPaused, observationActivityType, type ObservationEvent, type ObservationPhase } from './event.js';
+import { defaultObservationTiming, type ObservationTiming, type RoutineWindow } from './preferences.js';
 
 export const MINUTE = 60_000;
 const iso = (time: number) => new Date(time).toISOString();
@@ -13,7 +13,7 @@ export interface LiveScheduleState {
   sleepObservedAt?: string;
   bedtimeConfirmed?: boolean;
   morningComplete?: string;
-  graceActivityEndedAt?: number;
+  routinePlan?: string;
 }
 export interface LiveScheduleSettings extends Partial<ObservationTiming> {
   timezone: string;
@@ -22,7 +22,7 @@ export interface LiveScheduleSettings extends Partial<ObservationTiming> {
 export interface ObservationCheck {
   at: string;
   phase: ObservationPhase;
-  status: ATLCurrentState['status'];
+  status: ATLCurrentState['status'] | 'not_sampled';
   outcome: string;
   nextAt: string | null;
 }
@@ -123,7 +123,6 @@ export async function checkObservations(
   const timing = { ...defaultObservationTiming, ...settings };
   const window = liveWindow(now, zone, state, timing);
   if (window.phase === 'quiet') {
-    state.graceActivityEndedAt = undefined;
     state.phase = 'quiet';
     state.nextAt = window.boundary;
     return;
@@ -132,13 +131,12 @@ export async function checkObservations(
   const due = state.phase === phase ? (state.nextAt ?? now) : now;
   if (now < due) return;
   state.phase = phase;
-  state.graceActivityEndedAt = undefined;
   const current = await readers.current();
   const sleep =
     phase === 'day' ? [] : current.timers.filter((timer) => settings.sleepTypeIds.includes(timer.category.id));
   const needsLatest =
     fresh(current, clock()) &&
-    ((phase === 'day' && mayRemindDuringDay(current.status)) || (phase === 'morning' && !sleep.length));
+    ((phase === 'day' && isIdleOrPaused(current.status)) || (phase === 'morning' && !sleep.length));
   const latest = needsLatest ? await (phase === 'morning' ? readers.latestSleep() : readers.latest()) : undefined;
   const after = clock();
   const interval =
@@ -153,7 +151,10 @@ export async function checkObservations(
   let endedAt: string | undefined;
   let lastActivityType: ObservationEvent['lastActivityType'];
 
-  const failures = [current, ...(latest ? [latest] : [])].flatMap((sample) =>
+  let activeTimers: ObservationEvent['activeTimers'];
+  // Daytime history is optional context. An unavailable history must neither invalidate
+  // a fresh current-state result nor pause the service as if current auth had failed.
+  const failures = [current, ...(phase !== 'day' && latest ? [latest] : [])].flatMap((sample) =>
     sample.availability === 'stale' ? [sample.refreshFailure] : sample.availability === 'unavailable' ? [sample] : [],
   );
   if (
@@ -165,8 +166,43 @@ export async function checkObservations(
     return { at: iso(after), phase, status: current.status, outcome: 'atl_authorization_paused', nextAt: null };
   }
   if (fresh(current, after)) {
-    if (phase === 'day' && !mayRemindDuringDay(current.status)) {
-      outcome = 'atl_' + current.status;
+    if (phase === 'day') {
+      if (isIdleOrPaused(current.status)) {
+        reason = 'routine_awaken';
+        if (
+          latest?.status === 'found' &&
+          fresh(latest, after) &&
+          Date.parse(latest.activity.endedAt) <= Date.parse(current.observedAt!)
+        ) {
+          endedAt = latest.activity.endedAt;
+          lastActivityType = observationActivityType(latest.activity.category.name);
+        }
+      } else if (current.status === 'running') {
+        const running = current.timers.filter((t) => t.status === 'running');
+        const timers = running.map((t) => {
+          const activityType = observationActivityType(t.category.name);
+          const start = Date.parse(t.eventAt ?? '');
+          if (
+            !activityType?.startsWith('Focus-') ||
+            t.eventKind !== 'segment_started' ||
+            !Number.isFinite(start) ||
+            start > Date.parse(current.observedAt!)
+          )
+            return;
+          return {
+            activityType,
+            startedAt: t.eventAt!,
+            elapsedMinutes: Math.floor((Date.parse(current.observedAt!) - start) / MINUTE),
+          };
+        });
+        // Any non-focus or unverifiable running timer suppresses this opportunity.
+        if (!timers.length || timers.some((t) => !t)) outcome = 'atl_running';
+        else if (timers.some((t) => t!.elapsedMinutes < 60)) outcome = 'focus_under_threshold';
+        else {
+          activeTimers = timers.filter((t) => t !== undefined);
+          reason = 'routine_awaken';
+        }
+      }
     } else if (sleep.some((timer) => timer.status === 'running')) {
       outcome = 'sleep_running';
       if (phase === 'bedtime' && after < window.nextMorning) {
@@ -188,7 +224,6 @@ export async function checkObservations(
     } else {
       const ended = Date.parse(latest.activity.endedAt);
       endedAt = latest.activity.endedAt;
-      if (phase === 'day') lastActivityType = observationActivityType(latest.activity.category.name);
       if (ended > after) outcome = 'atl_history_uncertain';
       else if (phase === 'morning') {
         outcome = 'no_night_sleep_end';
@@ -198,13 +233,6 @@ export async function checkObservations(
           Date.parse(latest.activity.startedAt) >= window.nightStart
         )
           reason = 'morning_sleep_interval_ended';
-      } else {
-        const graceEnd = ended + timing.graceMinutes * MINUTE;
-        if (after < graceEnd || (after === graceEnd && timing.graceRecheckDelayMinutes > 0)) {
-          outcome = 'activity_grace_period';
-          next = graceEnd + timing.graceRecheckDelayMinutes * MINUTE;
-          state.graceActivityEndedAt = ended;
-        } else reason = 'activity_grace_elapsed';
       }
     }
   }
@@ -229,6 +257,8 @@ export async function checkObservations(
         observedAt,
         ...(phase !== 'bedtime' && endedAt && { endedAt }),
         ...(lastActivityType && { lastActivityType }),
+        ...(activeTimers && { activeTimers }),
+        ...(phase === 'day' && { nextCheckAt: iso(next < window.boundary ? next : window.bedtime) }),
         expiresAt: iso(expiresAt),
       });
       if (typeof result === 'object') {
@@ -244,7 +274,7 @@ export async function checkObservations(
         if (phase === 'morning' && (result === 'wake_enqueued' || result === 'duplicate_opportunity')) {
           state.morningComplete = window.day;
           state.phase = 'day';
-          next = after + timing.dayIntervalMinutes * MINUTE;
+          next = clock() + timing.dayIntervalMinutes * MINUTE;
         }
       }
     }
@@ -253,4 +283,60 @@ export async function checkObservations(
     next = phase === 'bedtime' ? window.nextMorning : window.bedtime;
   state.nextAt = next;
   return { at: iso(after), phase, status: current.status, outcome, nextAt: iso(next) };
+}
+
+// A fixed-window route has no ATL reader by construction. The Host passes a separate
+// state/store and target per rule; both policies hand off through the same admit callback.
+export async function checkPeriodicRoutine(
+  zone: string,
+  rule: RoutineWindow,
+  state: LiveScheduleState,
+  admit: (event: ObservationEvent) => Promise<Admission>,
+  clock = Date.now,
+): Promise<ObservationCheck | undefined> {
+  const now = clock();
+  const plan = JSON.stringify([zone, rule.windowStart, rule.windowEnd, rule.intervalMinutes]);
+  if (state.routinePlan !== plan) {
+    state.routinePlan = plan;
+    state.nextAt = undefined;
+  }
+  if ((state.nextAt ?? 0) > now) return;
+  const today = dayAt(now, zone);
+  const overnight = rule.windowEnd < rule.windowStart;
+  const date = overnight && now < local(today, rule.windowEnd, zone) ? relativeDay(today, -1) : today;
+  const start = local(date, rule.windowStart, zone);
+  const end = local(overnight ? relativeDay(date, 1) : date, rule.windowEnd, zone);
+  const nextStart = local(relativeDay(date, 1), rule.windowStart, zone);
+  state.phase = 'day';
+  if (now < start || now >= end) {
+    state.nextAt = now < start ? start : nextStart;
+    return;
+  }
+  const step = rule.intervalMinutes * MINUTE;
+  const slot = start + Math.floor((now - start) / step) * step;
+  const nextSlot = slot + step;
+  let next = nextSlot < end ? nextSlot : nextStart;
+  const expiry = Math.min(slot + 3 * MINUTE, end);
+  if (expiry - now < 80_000) {
+    state.nextAt = next;
+    return;
+  } // don't replay old slots after sleep/restart
+  const result = await admit({
+    phase: 'day',
+    reason: 'routine_awaken',
+    source: 'clock',
+    status: 'not_sampled',
+    observedAt: iso(slot),
+    expiresAt: iso(expiry),
+    nextCheckAt: iso(next),
+    opportunityId: observationOpportunity('day', date, slot),
+  });
+  const outcome = typeof result === 'object' ? result.reason : result;
+  // This schedule owns a cadence, not a backlog. Retry once quota/address is ready only
+  // inside the current slot's freshness window; otherwise resume at the next eligible slot.
+  if (typeof result === 'object') {
+    if (result.retryAt + 80_000 <= expiry) next = Math.max(now + 1000, result.retryAt);
+  } else if (result === 'wake_pending_host' && now + MINUTE + 80_000 <= expiry) next = now + MINUTE;
+  state.nextAt = next;
+  return { at: iso(now), phase: 'day', status: 'not_sampled', outcome, nextAt: iso(next) };
 }

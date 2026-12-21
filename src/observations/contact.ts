@@ -35,6 +35,34 @@ export function observationContact(
   workingNote?: AugentNote,
 ) {
   const ended = event.endedAt && shortContactTime(event.endedAt, timezone);
+  if (event.phase === 'day') {
+    return {
+      source: OBSERVATIONS_SOURCE,
+      event: 'routineAwaken',
+      eventTime: shortContactTime(submittedAt, timezone),
+      timezone,
+      payload: {
+        ...(event.source !== 'clock' && {
+          aTimeLogger: {
+            status: event.status,
+            checkedAt: shortContactTime(event.observedAt, timezone),
+            ...(event.activeTimers && {
+              activeTimers: event.activeTimers.map((t) => ({
+                activityType: t.activityType,
+                startedAt: shortContactTime(t.startedAt, timezone),
+                elapsedMinutes: t.elapsedMinutes,
+              })),
+            }),
+            ...(ended && {
+              lastActivity: { ...(event.lastActivityType && { activityType: event.lastActivityType }), endedAt: ended },
+            }),
+          },
+        }),
+        ...(calendar && { appleCalendar: calendar }),
+      },
+      nextCheckAt: shortContactTime(event.nextCheckAt!, timezone),
+    };
+  }
   return {
     source: OBSERVATIONS_SOURCE,
     event: 'contact',
@@ -45,11 +73,6 @@ export function observationContact(
       aTimeLogger: {
         status: event.status,
         checkedAt: shortContactTime(event.observedAt, timezone),
-        ...(ended &&
-          event.phase === 'day' && {
-            lastActivityEndedAt: ended,
-            ...(event.lastActivityType && { lastActivityType: event.lastActivityType }),
-          }),
         ...(ended && event.phase === 'morning' && { lastSleepEndedAt: ended }),
       },
       ...(event.phase === 'morning' && workingNote && { workingNote }),

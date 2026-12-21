@@ -205,19 +205,47 @@ configuration. `leanCodex` applies the slim Codex launch flags to that session
 on its next container start, leaving its stored thread available. For an
 already running container, use the normal group restart command.
 
-The live policy reads ATL with `ATL_TOKEN` in the deployment environment.
-Daytime checks occur every 30 minutes. Idle and paused timers use the most recent saved
-activity of any category, with the next check one minute after the grace
-period if necessary. Independent checks have independent opportunity IDs.
-The same due check retains its ID during handoff retries. Daytime ends at
-midnight by default, and bedtime starts at 00:15 by default. A running timer
-during daytime skips that check and keeps the daytime interval. When bedtime checks
-confirm a running sleep timer, the scheduler goes quiet until the morning
-start. Morning reads the latest saved Sleep category specifically. It sends
-at most one wake for the night,
-then returns to daytime. Stale and unavailable samples preserve uncertainty.
-A denied ATL credential pauses reads until host restart. The separate CLI
-above remains the offline replay entry for synthetic calendars and overrides.
+The caretaker route preserves its morning and bedtime rules. Morning requires a
+qualifying completed sleep interval. On admission (not on user-visible delivery)
+it starts the daytime routine: first scan 30 minutes later, then every 30
+minutes by default. A still-running sleep timer at bedtime puts the route into
+quiet mode until morning. Daytime ends at midnight by default; bedtime begins
+at 00:15. A failed/stale current ATL read never becomes an idle observation.
+
+At a daytime scan a fresh idle or paused state can wake the Augent immediately;
+the latest saved activity is optional context, not a gate. For running timers,
+all currently running segments must be known focus categories and at least 60
+minutes old. Each eligible 30-minute check can wake the Augent again, including
+during the same continuous focus segment. Duplicate admission of a single
+check is still prevented; the Augent may decline to send a message.
+Exercise, Sleep,
+unknown categories, and uncertain start times do not qualify. Running scans
+use the current-state response and never fetch interval history. Calendar
+context is added for eligible checks and never vetoes one. See the separate
+CLI section above for the historical offline simulation policy.
+
+**Window-only routes** are opt-in. Add an entry to `routineTargets` in the
+private Host integration config: `{"ruleId":"friend","target":{...}}`,
+using a different Augent, existing DM and session. Omit the top-level caretaker
+`target` and `sleepTypeIds` for a window-only installation. Set
+`routineWindows.friend` in `observations-settings.json` to
+`{"windowStart":"19:00","windowEnd":"22:00","intervalMinutes":180}`.
+The clock is local to the settings timezone; the window is half-open, including
+its start but not its end. The first slot is at the start, subsequent slots
+use the configured interval (default 180 minutes); with these example hours
+there is one opportunity per evening. An overnight window may cross midnight.
+Old slots are never replayed after downtime. A window spec alone does not create
+or enable an account. Each target has an independent optional `scheduleEnabled` flag. A wired window-only rule without a matching window is dormant.
+
+The window-only path does not initialize or call the ATL provider, obtain
+working notes, or share the caretaker's Calendar reader. Explicitly give that
+route its own authorized `calendarFile` to include selected Calendar context;
+otherwise its payload is empty. This does not grant calendar/ATL query tools.
+Each window-only route has its own durable next-check and receipts, keyed by rule
+and target, and verifies its exact DM at admission and delivery. The default
+caretaker keeps its original store. These Host-owned checks do not modify or
+schedule entries in the separate one-time `augent-scheduler`. No Augent tools
+to edit rule parameters or the next check are exposed in this phase.
 
 The Host stores the schedule checkpoint and admission, delivery, and skip
 receipts in private `data/observations.sqlite`. It enqueues an observation
@@ -242,15 +270,13 @@ at bedtime, which must occur before the following morning. Either evening
 boundary can be before or after midnight. The scheduler stays quiet between
 the cutoff and the first bedtime check. Set
 `dayIntervalMinutes`, `morningIntervalMinutes` and `bedtimeIntervalMinutes`
-for regular checks in each phase. A check within `graceMinutes` is rescheduled
-to the activity's grace end plus `graceRecheckDelayMinutes`.
-`prompts` accepts optional instructions keyed by the contact `eventType`:
-`morningGreeting`, `daytimeCheckIn` and `bedtimeCheckIn`. The Host reloads the
-file while running and retains the last valid
-settings if an edit is incomplete. Regular intervals apply when the next check
-is scheduled. Morning greetings always request a message. In the other
-phases, the Augent uses the original DM context to decide whether to send or
-skip. The older `reminderPolicy` remains a shared fallback for day and bedtime.
+for regular checks in each phase. The previous grace parameters and
+`daytimeCheckIn` prompt are no longer used. `prompts` accepts
+`morningGreeting`, `routineAwaken`, and `bedtimeCheckIn`. Valid settings are
+reloaded without restarting; partial edits keep the last valid values.
+Morning always requests a message. Routine wakes are opportunities to act or
+stay silent; they are not instructions to always contact the user. Bedtime
+can also skip. The older `reminderPolicy` remains a bedtime fallback.
 The Host records an Augent skip as such and records a send after Slack confirms
 delivery. It validates the route and freshness at delivery.
 
@@ -294,48 +320,41 @@ Carry the previously explicit deployment time zone into the settings file if it
 was stored separately and remains valid. Missing or invalid values use the
 default. Conversions use the resolved zone, including offset transitions.
 
-The model receives exactly the six envelope fields in this example. The Host owns
-`eventID` (formerly `opportunityId`), `expiresAt` and the next scan time. Keep
-absolute times internally for scheduling, deduplication and expiry checks.
-Keep the configured stage-specific prompt and the small send/skip reply
-protocol outside the JSON data.
+Routine wakes use `event: "routineAwaken"` without an `eventType`. The last
+field, `nextCheckAt`, is the default next **check**, not a guaranteed message
+or model wake. Internal IDs and expiry stay on the Host. Example caretaker packet:
 
 ```json
 {
-  "source": "observations",
-  "event": "contact",
-  "eventType": "daytimeCheckIn",
-  "eventTime": "2026-12-07T13:20:02",
+  "source": "augents-observations",
+  "event": "routineAwaken",
+  "eventTime": "12-07 13:20",
   "timezone": "America/Los_Angeles",
   "payload": {
     "aTimeLogger": {
       "status": "idle",
       "checkedAt": "12-07 13:20",
-      "lastActivityEndedAt": "12-07 12:52",
-      "lastActivityType": "Focus-Other"
+      "lastActivity": {"activityType": "Focus-Other", "endedAt": "12-07 12:52"}
     },
-    "appleCalendar": {
-      "status": "busy",
-      "currentBusyEvents": [
-        { "title": "项目例会", "startsAt": "12-07 13:00", "endsAt": "12-07 13:30" }
-      ]
-    }
-  }
+    "appleCalendar": {"status": "busy", "currentBusyEvents": [{"title": "项目例会", "startsAt": "12-07 13:00", "endsAt": "12-07 13:30"}]}
+  },
+  "nextCheckAt": "12-07 13:50"
 }
 ```
 
-`eventTime` is the actual ob wake submission time rendered as local
-`YYYY-MM-DDTHH:mm:ss` with a separate `timezone`. Other event fields containing
-time use `MM-DD HH:mm`. All-day entries use local date-only values (`MM-DD`
-is sufficient), with an exclusive end date. Use the complete source timestamps
-for decisions, including during the repeated hour at the end of daylight
-saving time.
+When running, the ATL block replaces `lastActivity` with `activeTimers`,
+for example `[{"activityType":"Focus-Study","startedAt":"12-07 12:05","elapsedMinutes":75}]`.
+Idle/paused history may omit an unknown category or the whole last activity.
+A window-only route never includes an ATL block. For routine packets both
+times use `MM-DD HH:mm` local to the specified zone. Internal comparisons use
+absolute instants. Morning/bedtime retain `event: "contact"`, their existing
+`eventType` and full local `eventTime`, with no `nextCheckAt`.
 
-| `eventType` | `payload.aTimeLogger` in addition to `status` and `checkedAt` | `payload.appleCalendar` |
+| Event | ATL context | Calendar context |
 | --- | --- | --- |
-| `morningGreeting` | `lastSleepEndedAt` when available | `status` and `today` from the selected calendars. A successful empty agenda is `{"status":"noActiveEvent","today":[]}`. An unreadable source is `{"status":"unavailable"}`. |
-| `daytimeCheckIn` | `lastActivityEndedAt` and optional `lastActivityType` from the same saved ATL interval. Known categories only: `Focus-Study`, `Focus-Work`, `Focus-Other`, `Exercise`, `Sleep`. Omit an unknown category; no extra ATL request is needed. | `status`, `currentBusyEvents` when busy, and `nextEvent` when a relevant event begins in the next 60 minutes. |
-| `bedtimeCheckIn` | Current status and query time only | All payload fields are ATL fields in this phase. |
+| Morning greeting | Current status and `lastSleepEndedAt` when available | Today's selected agenda; empty and unavailable are distinct |
+| Routine wake | Optional as above (caretaker only) | Authorized upcoming/current events; not a veto |
+| Bedtime check-in | Current status and query time | Omitted |
 
 `aTimeLogger.status` is `running`, `paused` or `idle`. `checkedAt` is the ATL
 query time. An optional history end field describes a saved ATL interval.
@@ -367,7 +386,7 @@ They provide schedule context without determining attendance or travel.
 
 Query Calendar after ATL identifies a daytime candidate, or while admitting
 an actual morning wake. A busy or unavailable result reaches the model as
-context with the existing eligible wake. Preserve ATL scheduling, grace,
+context with the existing eligible wake. Preserve ATL scheduling,
 morning eligibility and Codex quota protection at the existing Host boundary.
 
 If working notes are enabled and the note is nonempty, an actual morning

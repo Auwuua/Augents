@@ -18,7 +18,7 @@ vi.mock('./modules/slack-dm-recovery/host.js', () => ({
 vi.mock('./config.js', () => ({ CENTRAL_DB_PATH: '/no-real-deployment' }));
 vi.mock('./db/connection.js', () => ({ initDb: async () => ({ dialect: 'sqlite' }), closeDb: vi.fn() }));
 vi.mock('./db/migrations/index.js', () => ({ runMigrations: vi.fn() }));
-vi.mock('./modules/observations/config.js', () => ({ observationsConfig: () => null }));
+vi.mock('./modules/observations/config.js', () => ({ observationRoutes: () => [], observationsConfig: () => null }));
 vi.mock('./circuit-breaker.js', () => ({ enforceStartupBackoff: vi.fn(), resetCircuitBreaker: vi.fn() }));
 vi.mock('./upgrade-state.js', () => ({ enforceUpgradeTripwire: vi.fn() }));
 vi.mock('./backfill-container-configs.js', () => ({ backfillContainerConfigs: vi.fn() }));

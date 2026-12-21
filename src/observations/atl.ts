@@ -185,16 +185,27 @@ function normalizeTimers(payload: unknown): ATLTimer[] {
 
     const segmentStart = timestamp(start);
     let segmentEnd: number | null = null;
+    let openStart: number | null = null;
     if (intervals != null) {
       for (const interval of asArray(intervals)) {
-        const { to } = asRecord(interval);
-        if (to == null) continue;
+        const { from, to } = asRecord(interval);
+        if (to == null) {
+          if (from != null) openStart = Math.max(openStart ?? -Infinity, epochSeconds(from));
+          continue;
+        }
         const end = epochSeconds(to);
         segmentEnd = Math.max(segmentEnd ?? end, end);
       }
     }
     const running = status === 'RUNNING';
-    const event = running ? segmentStart : (segmentEnd ?? segmentStart);
+    // A resumed timer can retain its original activity start. Prefer the open
+    // interval; if the only known start predates a closed segment, duration is unknown.
+    const runningStart = Math.max(openStart ?? -Infinity, segmentStart ?? -Infinity);
+    const event = running
+      ? Number.isFinite(runningStart) && (segmentEnd === null || runningStart >= segmentEnd)
+        ? runningStart
+        : null
+      : (segmentEnd ?? segmentStart);
     timers.push({
       id: timerId,
       category,

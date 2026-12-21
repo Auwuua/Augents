@@ -79,3 +79,35 @@ it('journals admitted responses exactly once and keeps the schedule checkpoint',
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+it('preserves per-check admission before the next schedule checkpoint without blocking later slots', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'augents-focus-receipt-')),
+    file = path.join(tmp, 'state.sqlite');
+  let store = openObservationStore(file);
+  try {
+    const event: ObservationEvent = {
+      opportunityId: 'day-1796400000000',
+      phase: 'day',
+      source: 'atimelogger-cloud',
+      reason: 'routine_awaken',
+      observedAt: '2026-12-03T18:00:00Z',
+      expiresAt: '2026-12-03T18:03:00Z',
+      nextCheckAt: '2026-12-03T18:30:00Z',
+      status: 'running',
+      activeTimers: [{ activityType: 'Focus-Work', startedAt: '2026-12-03T17:00:00Z', elapsedMinutes: 60 }],
+    };
+    store.reserve(event, 'session');
+    expect(store.wake(event.opportunityId)?.admission).toBe('pending');
+    store.admit(event.opportunityId);
+    store.close();
+    store = openObservationStore(file);
+    store.reserve({ ...event, status: 'idle' }, 'session');
+    expect(store.wake(event.opportunityId)).toMatchObject({ admission: 'admitted', payload: JSON.stringify(event) });
+    const next = { ...event, opportunityId: 'day-1796401800000' };
+    store.reserve(next, 'session');
+    expect(store.wake(next.opportunityId)?.admission).toBe('pending');
+  } finally {
+    store.close();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
