@@ -1,11 +1,14 @@
+import { augentRoute, configuredAugentRoutes } from './augent-route-policy.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 
-export function augentFilesEnabled(kind: 'WORKSPACE' | 'SYNC_FILES', group: string, session: string): boolean {
+export function augentFilesEnabled(kind: 'WORKSPACE' | 'SYNC_FILES', group: string, session?: string): boolean {
+  if (configuredAugentRoutes() !== undefined)
+    return augentRoute(group, session)?.features[kind === 'WORKSPACE' ? 'workspace' : 'sync_files'] === true;
   return process.env['NANOCLAW_AUGENT_' + kind] === '1' &&
     group === process.env.NANOCLAW_AUGENT_FILES_GROUP_ID &&
-    session === process.env.NANOCLAW_AUGENT_FILES_SESSION_ID;
+    (session === undefined || session === process.env.NANOCLAW_AUGENT_FILES_SESSION_ID);
 }
 
 /** The operator-owned manifest contains absolute paths, one per .source file. */
@@ -23,6 +26,15 @@ function readRegular(file: string): Buffer {
 }
 
 /** Sync into a dedicated, operator-owned export root. Do not replace the root inode. */
+export function augentSyncPaths(group: string, session: string) {
+  if (!augentFilesEnabled('SYNC_FILES', group, session)) return;
+  if (configuredAugentRoutes() !== undefined) {
+    const paths = augentRoute(group, session)?.paths;
+    return paths && {manifest: paths.manifest, output: paths.output};
+  }
+  return {manifest: process.env.NANOCLAW_AUGENT_FILES_MANIFEST, output: process.env.NANOCLAW_AUGENT_FILES_OUTPUT};
+}
+
 export function syncAugentFiles(manifest: string, published: string): { unavailable: number } {
   const files = new Map<string, Buffer>();
   let unavailable = 0;

@@ -7,13 +7,22 @@ const hooks = vi.hoisted(() => ({
   acceptLive: vi.fn(),
   close: vi.fn(),
   adopted: vi.fn(),
+  routes: [{ target: { instance: 'slack-test' } }, { target: { instance: 'slack-friend' } }],
+  friendPoll: vi.fn(),
+  friendAccept: vi.fn(),
 }));
 vi.mock('./modules/slack-dm-recovery/host.js', () => ({
-  createSlackDmRecovery: () => ({
-    instance: 'slack-test',
-    acceptsLive: () => true,
-    ...hooks,
+  createSlackDmRecovery: (_file: string, target: { instance: string }) => ({
+    instance: target.instance,
+    acceptsLive: (instance: string) => instance === target.instance,
+    poll: target.instance === 'slack-test' ? hooks.poll : hooks.friendPoll,
+    acceptLive: target.instance === 'slack-test' ? hooks.acceptLive : hooks.friendAccept,
+    close: hooks.close,
   }),
+}));
+vi.mock('./augent-route-policy.js', () => ({
+  configuredAugentRoutes: () => hooks.routes,
+  augentRoute: () => undefined,
 }));
 vi.mock('./config.js', () => ({ CENTRAL_DB_PATH: '/no-real-deployment' }));
 vi.mock('./db/connection.js', () => ({ initDb: async () => ({ dialect: 'sqlite' }), closeDb: vi.fn() }));
@@ -55,7 +64,7 @@ vi.mock('./augent-calendar-host.js', () => ({}));
 vi.mock('./augent-workspace-delete-host.js', () => ({}));
 vi.mock('./cli/socket-server.js', () => ({ startCliServer: vi.fn(), stopCliServer: vi.fn() }));
 
-it('starts history while the socket is blocked and awaits recovery routing for the live callback', async () => {
+it('starts both enabled histories independently while one socket is blocked and routes each callback', async () => {
   let adopted!: () => void;
   let connectionOpened!: () => void;
   let routed!: () => void;
@@ -75,6 +84,7 @@ it('starts history while the socket is blocked and awaits recovery routing for t
   const { getChannelAdapterExact, registerChannelAdapter, startChannelAdapter, teardownChannelAdapters } =
     await import('./channels/channel-registry.js');
   let setup: ChannelSetup | undefined;
+  let friendSetup: ChannelSetup | undefined;
   registerChannelAdapter('slack-test', {
     factory: () => ({
       name: 'slack-test',
@@ -89,6 +99,22 @@ it('starts history while the socket is blocked and awaits recovery routing for t
       isConnected() {
         return false;
       },
+      async deliver() {
+        throw new Error('No real Slack send');
+      },
+    }),
+  });
+  registerChannelAdapter('slack-friend', {
+    factory: () => ({
+      name: 'slack-friend',
+      channelType: 'slack',
+      instance: 'slack-friend',
+      supportsThreads: true,
+      async setup(config) {
+        friendSetup = config;
+      },
+      async teardown() {},
+      isConnected: () => true,
       async deliver() {
         throw new Error('No real Slack send');
       },
@@ -109,6 +135,15 @@ it('starts history while the socket is blocked and awaits recovery routing for t
     expect(hooks.acceptLive).not.toHaveBeenCalled();
     adopted();
     await vi.waitFor(() => expect(hooks.poll).toHaveBeenCalledOnce());
+    expect(hooks.friendPoll).toHaveBeenCalledOnce();
+    const friendMessage = {
+      id: '1797289601.000000',
+      kind: 'chat-sdk' as const,
+      timestamp: '2026-12-14T00:00:01.000Z',
+      content: {},
+    };
+    await friendSetup!.onInbound('slack:DFRIEND', null, friendMessage);
+    expect(hooks.friendAccept).toHaveBeenCalledExactlyOnceWith(friendMessage);
     expect(getChannelAdapterExact('slack-test')).toBeUndefined();
     let done = false;
     const completion = callback!.then(() => {

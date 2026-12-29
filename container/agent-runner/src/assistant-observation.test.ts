@@ -105,7 +105,7 @@ test('an observation uses the existing continuation and one raw reply to the tru
   ]);
 });
 
-test('consecutive reminders can each be skipped based on the original conversation', async () => {
+test('a short-focus wake reaches the original conversation and consecutive reminders can be skipped', async () => {
   const now = Date.now();
   const iso = (time: number) => new Date(time).toISOString();
   const inbound = getInboundDb().prepare(`
@@ -120,10 +120,15 @@ test('consecutive reminders can each be skipped based on the original conversati
     JSON.stringify({ sender: 'owner', text: '接下来一小时不用提醒。' }),
   );
   const contacts: object[] = [];
+  const routinePrompt =
+    'This is a routine wake from the Observations module. Use this time as you see fit, guided by your persona, interests, responsibilities, and the available context. You may explore something, work on a task, contact the user, or simply remain silent. See nextCheckAt for the next routine check.';
   const event = (seq: number, phase = 'day') => {
     const opportunityId = phase + '-' + (now - seq);
     const id = observationId(opportunityId);
     const bedtime = phase === 'bedtime';
+    const running = seq === 4;
+    const startedAt = iso(now - 3 * 60_000);
+    const activeTimers = [{ activityType: 'Focus-Work', startedAt, elapsedMinutes: 2 }];
     const payload = {
       opportunityId,
       phase,
@@ -131,20 +136,23 @@ test('consecutive reminders can each be skipped based on the original conversati
       reason: bedtime ? 'bedtime_sleep_timer_missing' : 'routine_awaken',
       observedAt: iso(now - 1000),
       expiresAt: iso(now + 150_000),
-      ...(!bedtime && { nextCheckAt:iso(now+1800_000),endedAt: iso(now - 3600_000) }),
-      status: seq === 4 ? 'paused' : 'idle',
+      ...(!bedtime && { nextCheckAt: iso(now + 1800_000) }),
+      ...(running ? { activeTimers } : !bedtime && { endedAt: iso(now - 3600_000) }),
+      status: running ? 'running' : bedtime ? 'idle' : 'paused',
     };
     const contact = {
       source: 'augents-observations',
       event: bedtime ? 'contact' : 'routineAwaken',
-      ...(bedtime ? {eventType:'bedtimeCheckIn'}:{nextCheckAt:'12-04 16:00'}),
+      ...(bedtime ? { eventType: 'bedtimeCheckIn' } : { nextCheckAt: '12-04 16:00' }),
       eventTime: '2026-12-04T15:30:00',
       timezone: 'America/Los_Angeles',
       payload: {
         aTimeLogger: {
           status: payload.status,
           checkedAt: '12-04 15:29',
-          ...(!bedtime && { lastActivity: {endedAt:'12-04 14:29'} }),
+          ...(running
+            ? { activeTimers: [{ activityType: 'Focus-Work', startedAt: '12-04 15:27', elapsedMinutes: 2 }] }
+            : !bedtime && { lastActivity: { endedAt: '12-04 14:29' } }),
         },
         ...(!bedtime && { appleCalendar: { status: 'unavailable' } }),
       },
@@ -155,7 +163,13 @@ test('consecutive reminders can each be skipped based on the original conversati
       seq,
       'webhook',
       payload.observedAt,
-      JSON.stringify({ source: 'augents-observations', event: contact.event, payload, contact }),
+      JSON.stringify({
+        source: 'augents-observations',
+        event: contact.event,
+        payload,
+        contact,
+        ...(!bedtime && { reminderPrompt: routinePrompt }),
+      }),
     );
     return id;
   };
@@ -169,6 +183,12 @@ test('consecutive reminders can each be skipped based on the original conversati
     query(input: QueryInput) {
       const index = ++calls;
       if (index > 1) expect(JSON.parse(input.prompt)).toEqual(contacts[index - 2]);
+      if (index === 2 || index === 3) {
+        expect(input.systemContext?.instructions).toContain(routinePrompt);
+        expect(input.systemContext?.instructions).toContain('{"action":"skip"}');
+      } else {
+        expect(input.systemContext?.instructions ?? '').not.toContain(routinePrompt);
+      }
       async function* events(): AsyncGenerator<ProviderEvent> {
         yield { type: 'init', continuation: 'same-thread' };
         yield { type: 'result', text: index === 1 ? '' : JSON.stringify(skip) };

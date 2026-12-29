@@ -13,9 +13,16 @@ export interface LiveScheduleState {
   sleepObservedAt?: string;
   bedtimeConfirmed?: boolean;
   morningComplete?: string;
+  morningCompletedAt?: number;
+  periodicSlot?: number;
+  lastRoutineAt?: number;
   routinePlan?: string;
 }
+export interface CaretakerRoutineWindow extends Omit<RoutineWindow, 'windowStart'> {
+  windowStart: string | null;
+}
 export interface LiveScheduleSettings extends Partial<ObservationTiming> {
+  routine?: CaretakerRoutineWindow;
   timezone: string;
   sleepTypeIds: readonly string[];
 }
@@ -97,13 +104,45 @@ export function observationWindow(
   return { ...cycle, phase: 'bedtime' as const, boundary: cycle.nextMorning };
 }
 
-export function liveWindow(now: number, zone: string, state: LiveScheduleState, timing: PhaseTimes = {}) {
+/** Routine edits never change the protected morning or bedtime phase times. */
+export function caretakerRoutineBounds(
+  now: number,
+  zone: string,
+  state: LiveScheduleState,
+  timing: PhaseTimes = {},
+  routine?: CaretakerRoutineWindow,
+) {
+  const cycle = observationCycle(now, zone, timing);
+  const morningStart = timing.morningStart ?? defaultObservationTiming.morningStart;
+  const wallTime = (time: string) => local(time < morningStart ? cycle.night : cycle.day, time, zone);
+  const start = Math.max(
+    routine?.windowStart ? wallTime(routine.windowStart) : local(cycle.day, morningStart, zone),
+    state.morningComplete === cycle.day && state.morningCompletedAt !== undefined && routine
+      ? state.morningCompletedAt + routine.intervalMinutes * MINUTE
+      : -Infinity,
+  );
+  const end = routine ? Math.min(wallTime(routine.windowEnd), cycle.bedtime) : cycle.dayEnd;
+  return { start, end, available: state.morningComplete === cycle.day && start < end && now < end };
+}
+
+export function liveWindow(
+  now: number,
+  zone: string,
+  state: LiveScheduleState,
+  timing: PhaseTimes = {},
+  routine?: CaretakerRoutineWindow,
+) {
   const cycle = observationCycle(now, zone, timing);
   const observedAt = Date.parse(state.sleepObservedAt ?? '');
   // Older checkpoints had no bedtime flag and could refer to a nap the day before.
   const confirmed =
     state.sleepNight === cycle.night &&
     (state.bedtimeConfirmed || (Number.isFinite(observedAt) && dayAt(observedAt, zone) === cycle.night));
+  if (routine && state.morningComplete === cycle.day && !confirmed && now < cycle.bedtime) {
+    const bounds = caretakerRoutineBounds(now, zone, state, timing, routine);
+    if (bounds.available && now >= bounds.start) return { ...cycle, phase: 'day' as const, boundary: bounds.end };
+    return { ...cycle, phase: 'quiet' as const, boundary: bounds.available ? bounds.start : cycle.bedtime };
+  }
   return observationWindow(now, cycle, state.morningComplete === cycle.day, confirmed);
 }
 
@@ -121,8 +160,16 @@ export async function checkObservations(
   const zone = settings.timezone;
   const now = clock();
   const timing = { ...defaultObservationTiming, ...settings };
-  const window = liveWindow(now, zone, state, timing);
+  const window = liveWindow(now, zone, state, timing, settings.routine);
   if (window.phase === 'quiet') {
+    const routine = settings.routine && caretakerRoutineBounds(now, zone, state, timing, settings.routine);
+    if (routine && routine.available && now < routine.start) {
+      // Preserve a pending first check shifted later than the opening boundary.
+      state.phase = 'day';
+      if (!(state.nextAt !== undefined && state.nextAt >= routine.start && state.nextAt < routine.end))
+        state.nextAt = routine.start;
+      return;
+    }
     state.phase = 'quiet';
     state.nextAt = window.boundary;
     return;
@@ -131,6 +178,9 @@ export async function checkObservations(
   const due = state.phase === phase ? (state.nextAt ?? now) : now;
   if (now < due) return;
   state.phase = phase;
+  if (phase === 'day') {
+    state.lastRoutineAt = now;
+  }
   const current = await readers.current();
   const sleep =
     phase === 'day' ? [] : current.timers.filter((timer) => settings.sleepTypeIds.includes(timer.category.id));
@@ -141,7 +191,7 @@ export async function checkObservations(
   const after = clock();
   const interval =
     (phase === 'day'
-      ? timing.dayIntervalMinutes
+      ? (settings.routine?.intervalMinutes ?? timing.dayIntervalMinutes)
       : phase === 'morning'
         ? timing.morningIntervalMinutes
         : timing.bedtimeIntervalMinutes) * MINUTE;
@@ -197,7 +247,6 @@ export async function checkObservations(
         });
         // Any non-focus or unverifiable running timer suppresses this opportunity.
         if (!timers.length || timers.some((t) => !t)) outcome = 'atl_running';
-        else if (timers.some((t) => t!.elapsedMinutes < 60)) outcome = 'focus_under_threshold';
         else {
           activeTimers = timers.filter((t) => t !== undefined);
           reason = 'routine_awaken';
@@ -239,7 +288,7 @@ export async function checkObservations(
 
   const retryAt = Math.max(0, ...failures.map((failure) => Date.parse(failure.retryAfter ?? '') || 0));
   next = Math.max(next, retryAt);
-  if (reason && liveWindow(after, zone, state, timing).phase === phase) {
+  if (reason && liveWindow(after, zone, state, timing, settings.routine).phase === phase) {
     const observedAt = current.observedAt!;
     const expiresAt = Math.min(Date.parse(observedAt) + 3 * MINUTE, window.boundary);
     if (expiresAt - after < 80_000) outcome = 'wake_rejected_stale';
@@ -273,16 +322,37 @@ export async function checkObservations(
         }
         if (phase === 'morning' && (result === 'wake_enqueued' || result === 'duplicate_opportunity')) {
           state.morningComplete = window.day;
+          state.morningCompletedAt = clock();
           state.phase = 'day';
-          next = clock() + timing.dayIntervalMinutes * MINUTE;
+          const routine = settings.routine;
+          if (routine) {
+            const bounds = caretakerRoutineBounds(clock(), zone, state, timing, routine);
+            next = bounds.available ? bounds.start : window.bedtime;
+          } else {
+            next = clock() + timing.dayIntervalMinutes * MINUTE;
+          }
         }
       }
     }
   }
-  if (state.phase !== 'quiet' && next >= window.boundary)
+  if (state.phase !== 'quiet' && (phase !== 'morning' || state.phase !== 'day') && next >= window.boundary)
     next = phase === 'bedtime' ? window.nextMorning : window.bedtime;
   state.nextAt = next;
   return { at: iso(after), phase, status: current.status, outcome, nextAt: iso(next) };
+}
+
+export function periodicRoutinePlan(zone: string, rule: RoutineWindow) {
+  return JSON.stringify([zone, rule.windowStart, rule.windowEnd, rule.intervalMinutes]);
+}
+
+export function periodicRoutineBounds(now: number, zone: string, rule: RoutineWindow) {
+  const today = dayAt(now, zone);
+  const overnight = rule.windowEnd < rule.windowStart;
+  const date = overnight && now < local(today, rule.windowEnd, zone) ? relativeDay(today, -1) : today;
+  const start = local(date, rule.windowStart, zone);
+  const end = local(overnight ? relativeDay(date, 1) : date, rule.windowEnd, zone);
+  const nextStart = local(relativeDay(date, 1), rule.windowStart, zone);
+  return { date, start, end, nextStart };
 }
 
 // A fixed-window route has no ATL reader by construction. The Host passes a separate
@@ -295,32 +365,41 @@ export async function checkPeriodicRoutine(
   clock = Date.now,
 ): Promise<ObservationCheck | undefined> {
   const now = clock();
-  const plan = JSON.stringify([zone, rule.windowStart, rule.windowEnd, rule.intervalMinutes]);
+  const plan = periodicRoutinePlan(zone, rule);
+  const { date, start, end, nextStart } = periodicRoutineBounds(now, zone, rule);
+  const step = rule.intervalMinutes * MINUTE;
   if (state.routinePlan !== plan) {
+    // A new install may process the opening opportunity. Editing a live plan
+    // does not replay a slot already elapsed under the previous plan.
+    const edited = state.routinePlan !== undefined;
     state.routinePlan = plan;
-    state.nextAt = undefined;
+    state.periodicSlot = undefined;
+    state.nextAt = now <= start ? start : start + Math.ceil((now - start + (edited ? 1 : 0)) / step) * step;
+    // A newly initialized route can still process the very recent opening.
+    if (!edited && now > start && now - start < MINUTE) state.nextAt = start;
+    if (state.nextAt >= end) state.nextAt = nextStart;
   }
   if ((state.nextAt ?? 0) > now) return;
-  const today = dayAt(now, zone);
-  const overnight = rule.windowEnd < rule.windowStart;
-  const date = overnight && now < local(today, rule.windowEnd, zone) ? relativeDay(today, -1) : today;
-  const start = local(date, rule.windowStart, zone);
-  const end = local(overnight ? relativeDay(date, 1) : date, rule.windowEnd, zone);
-  const nextStart = local(relativeDay(date, 1), rule.windowStart, zone);
   state.phase = 'day';
   if (now < start || now >= end) {
     state.nextAt = now < start ? start : nextStart;
+    state.periodicSlot = undefined;
     return;
   }
-  const step = rule.intervalMinutes * MINUTE;
-  const slot = start + Math.floor((now - start) / step) * step;
+  const due = state.nextAt ?? start;
+  const retrySlot = state.periodicSlot !== undefined && state.periodicSlot >= start ? state.periodicSlot : undefined;
+  const slot = retrySlot ?? Math.max(due, start);
   const nextSlot = slot + step;
-  let next = nextSlot < end ? nextSlot : nextStart;
+  const next = nextSlot < end ? nextSlot : nextStart;
   const expiry = Math.min(slot + 3 * MINUTE, end);
   if (expiry - now < 80_000) {
-    state.nextAt = next;
+    // Never replay a missed slot. Advance the same cadence to the first future one.
+    const future = slot + (Math.floor((now - slot) / step) + 1) * step;
+    state.nextAt = future < end ? future : nextStart;
+    state.periodicSlot = undefined;
     return;
-  } // don't replay old slots after sleep/restart
+  }
+  if (retrySlot === undefined) state.lastRoutineAt = now;
   const result = await admit({
     phase: 'day',
     reason: 'routine_awaken',
@@ -332,11 +411,19 @@ export async function checkPeriodicRoutine(
     opportunityId: observationOpportunity('day', date, slot),
   });
   const outcome = typeof result === 'object' ? result.reason : result;
-  // This schedule owns a cadence, not a backlog. Retry once quota/address is ready only
-  // inside the current slot's freshness window; otherwise resume at the next eligible slot.
-  if (typeof result === 'object') {
-    if (result.retryAt + 80_000 <= expiry) next = Math.max(now + 1000, result.retryAt);
-  } else if (result === 'wake_pending_host' && now + MINUTE + 80_000 <= expiry) next = now + MINUTE;
-  state.nextAt = next;
-  return { at: iso(now), phase: 'day', status: 'not_sampled', outcome, nextAt: iso(next) };
+  const retry =
+    typeof result === 'object'
+      ? Math.max(now + 1000, result.retryAt)
+      : result === 'wake_pending_host'
+        ? now + MINUTE
+        : undefined;
+  // Retries keep the opportunity ID and don't move the next cadence anchor.
+  if (retry !== undefined && retry + 80_000 <= expiry) {
+    state.periodicSlot = slot;
+    state.nextAt = retry;
+  } else {
+    state.periodicSlot = undefined;
+    state.nextAt = next;
+  }
+  return { at: iso(now), phase: 'day', status: 'not_sampled', outcome, nextAt: iso(state.nextAt) };
 }

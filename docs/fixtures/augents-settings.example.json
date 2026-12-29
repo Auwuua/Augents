@@ -8,12 +8,38 @@
       "reasoning_effort": "medium",
       "context_window": 272000
     },
-    "features": { "schedule_checkin": true, "augent_notes": true, "nanoclaw_memory": false, "self_awaken": true, "web_search": "provider" },
-    "instructions_dir": "augent-a"
+    "features": {
+      "schedule_checkin": true,
+      "augent_notes": true,
+      "nanoclaw_memory": false,
+      "self_awaken": true,
+      "web_search": "provider",
+      "observations_controller": true,
+      "workspace": true,
+      "sync_files": false,
+      "atl": true,
+      "calendar": false
+    },
+    "instructions_dir": "augent-a",
+    "observations_mode": "caretaker"
   },
   "AugentB": {
     "name": "Companion",
     "enabled": false,
-    "features": { "schedule_checkin": false, "web_search": "provider" }
+    "features": {
+      "schedule_checkin": true,
+      "web_search": "provider",
+      "observations_controller": true,
+      "augent_notes": true,
+      "nanoclaw_memory": false,
+      "self_awaken": true,
+      "workspace": true,
+      "sync_files": false,
+      "atl": false,
+      "calendar": false
+    },
+    "provider": "codex",
+    "observations_mode": "periodic",
+    "instructions_dir": "augent-b"
   }
 }

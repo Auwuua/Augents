@@ -12,6 +12,7 @@
     "instance": "slack-example"
   },
   "leanCodex": true,
+  "controllerEnabled": true,
   "quota": {
     "minimumRemainingPercent": 2
   },

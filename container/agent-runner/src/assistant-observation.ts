@@ -64,7 +64,7 @@ export function validObservation(event: ObservationEvent): boolean {
           ['Focus-Study', 'Focus-Work', 'Focus-Other'].includes(t.activityType) &&
           Date.parse(t.startedAt) <= observed &&
           Number.isInteger(t.elapsedMinutes) &&
-          t.elapsedMinutes >= 60,
+          t.elapsedMinutes >= 0,
       )
     );
   }

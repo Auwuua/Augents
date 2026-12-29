@@ -24,12 +24,11 @@ type Target = {
   augentId: string;
 };
 
-function parseTarget(file: string): Target {
-  const { target } = JSON.parse(fs.readFileSync(file, 'utf8'));
+function validateTarget(target: Target | undefined): Target {
   if (
     !target ||
     !['instance', 'platformId', 'ownerUserId', 'messagingGroupId', 'sessionId', 'augentId'].every(
-      (key) => typeof target[key] === 'string' && target[key].trim() !== '',
+      (key) => typeof target[key as keyof Target] === 'string' && target[key as keyof Target].trim() !== '',
     ) ||
     (target.instance !== 'slack' &&
       (!target.instance.startsWith('slack-') || !INSTANCE_KEY_RE.test(target.instance))) ||
@@ -40,8 +39,12 @@ function parseTarget(file: string): Target {
   return target;
 }
 
-export function createSlackDmRecovery(configFile: string) {
-  const target = parseTarget(path.resolve(getDeploymentRoot(), configFile));
+export function createSlackDmRecovery(configFile: string, compiledTarget?: Target) {
+  // A compiled route is already bound to an enabled Augent. A legacy
+  // installation continues to read its single explicit target as before.
+  const target = validateTarget(
+    compiledTarget ?? JSON.parse(fs.readFileSync(path.resolve(getDeploymentRoot(), configFile), 'utf8')).target,
+  );
   const owner = target.ownerUserId.slice('slack:'.length);
   const channel = target.platformId.slice('slack:'.length);
   const key =

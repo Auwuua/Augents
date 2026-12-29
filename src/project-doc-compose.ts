@@ -22,11 +22,15 @@ import path from 'path';
 import { augentNotesEnabled } from './augent-notes.js';
 import { augentAtlEnabled } from './augent-atl-policy.js';
 import { augentCalendarEnabled } from './augent-calendar-policy.js';
+import { configuredAugentRoutes } from './augent-route-policy.js';
+import { selfWakeEnabled } from './augent-tool-policy.js';
+import { augentFilesEnabled } from './augent-synced-files.js';
 import { parseSkillSelection, sanitizeStoredMcpServers } from './container-config.js';
 import { getContainerConfig } from './db/container-configs.js';
 import { readGroupPersona } from './group-persona.js';
 import { log } from './log.js';
-import { renderAugentsMemoryContract, renderDisabledMemoryContract } from './memory-tools-policy.js';
+import { observationsControllerEnabled } from './modules/observations/config.js';
+import { hasAugentsMemoryTools, renderAugentsMemoryContract, renderDisabledMemoryContract } from './memory-tools-policy.js';
 import { AGENT_RUNNER_SOURCE_DIR, SHARED_SKILLS_DIR, SOURCE_ROOT } from './paths.js';
 import type { AgentGroup } from './types.js';
 
@@ -173,6 +177,7 @@ export async function composeGroupProjectDoc(
   groupDir: string,
   spec: ProjectDocSpec,
   runtimeSkills?: readonly string[],
+  sessionId?: string,
 ): Promise<void> {
   if (!fs.existsSync(groupDir)) fs.mkdirSync(groupDir, { recursive: true });
 
@@ -197,12 +202,14 @@ export async function composeGroupProjectDoc(
     sections.push({ name: 'Augent Instructions', body: persona, droppable: false, preformatted });
   }
 
+  const compiled = configuredAugentRoutes() !== undefined;
   const cliDisabled = configRow?.cli_scope === 'disabled';
   const legacySpec = spec.baseDocPath !== undefined;
   const baseDoc = path.resolve(SOURCE_ROOT, spec.baseDocPath ?? BASE_INSTRUCTIONS_PATH);
   if (fs.existsSync(baseDoc)) {
     const canonical = fs.readFileSync(baseDoc, 'utf-8');
-    const template = group.id === process.env.NANOCLAW_MEMORY_GROUP_ID && !legacySpec
+    const template = (compiled ? !!sessionId && hasAugentsMemoryTools(group.id, sessionId) :
+      group.id === process.env.NANOCLAW_MEMORY_GROUP_ID) && !legacySpec
       ? renderAugentsMemoryContract(canonical)
       : cliDisabled && !legacySpec ? renderDisabledMemoryContract(canonical) : canonical;
     push(BASE_DOC_SECTION, legacySpec ? template : renderBaseInstructions(template, spec.instructions));
@@ -231,13 +238,14 @@ export async function composeGroupProjectDoc(
       if (!match) continue;
       const moduleName = match[1];
       if (moduleName === 'augent-scheduler' &&
-          (process.env.NANOCLAW_SELF_WAKE !== '1' || group.id !== process.env.NANOCLAW_SELF_WAKE_GROUP_ID)) continue;
-      if (moduleName === 'augent-notes' && !augentNotesEnabled(group.id)) continue;
-      if (moduleName === 'augent-calendar' && !augentCalendarEnabled(group.id)) continue;
-      if (moduleName === 'augent-atl' && !augentAtlEnabled(group.id)) continue;
+          ((compiled && !sessionId) || !selfWakeEnabled(group.id, sessionId))) continue;
+      if (moduleName === 'augent-notes' && ((compiled && !sessionId) || !augentNotesEnabled(group.id, sessionId))) continue;
+      if (moduleName === 'augent-calendar' && ((compiled && !sessionId) || !augentCalendarEnabled(group.id, sessionId))) continue;
+      if (moduleName === 'observations-controller' &&
+          (!sessionId || !observationsControllerEnabled(group.id, sessionId))) continue;
+      if (moduleName === 'augent-atl' && ((compiled && !sessionId) || !augentAtlEnabled(group.id, sessionId))) continue;
       if (moduleName === 'augent-workspace' &&
-          (process.env.NANOCLAW_AUGENT_WORKSPACE !== '1' ||
-            group.id !== process.env.NANOCLAW_AUGENT_FILES_GROUP_ID)) continue;
+          ((compiled && !sessionId) || !augentFilesEnabled('WORKSPACE', group.id, sessionId))) continue;
       if (cliDisabled && NCL_DEPENDENT_MODULES.has(moduleName)) continue;
       push(`NanoClaw Module: ${moduleName}`, fs.readFileSync(path.join(mcpToolsHostDir, entry), 'utf-8'), true);
     }

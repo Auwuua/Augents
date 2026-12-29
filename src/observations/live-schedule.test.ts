@@ -381,3 +381,57 @@ it('uses compact, configurable channel labels and excludes the source details', 
     '12/4 12:15 AM · Assistant · 判断跳过本次发送',
   );
 });
+
+it('preserves morning admission and bedtime ownership with an edited caretaker routine window', async () => {
+  const t = timeline('2026-12-03T08:15:00-08:00', {
+    routine: { windowStart: '09:15', windowEnd: '10:50', intervalMinutes: 30 },
+    bedtimeStart: '23:30',
+    dayEnd: '22:00',
+  });
+  t.interval('2026-12-02T23:55:00-08:00', '2026-12-03T08:14:00-08:00');
+  const state: LiveScheduleState = {};
+  expect(await t.check(state)).toMatchObject({ phase: 'morning', outcome: 'wake_enqueued' });
+  expect(state.morningCompletedAt).toBe(Date.parse('2026-12-03T08:15:00-08:00'));
+  expect(state.nextAt).toBe(Date.parse('2026-12-03T09:15:00-08:00'));
+  const moved = Date.parse('2026-12-03T09:25:00-08:00');
+  state.nextAt = moved;
+  t.at('2026-12-03T08:45:00-08:00');
+  expect(await t.check(state)).toBeUndefined();
+  expect(state.nextAt).toBe(moved);
+  t.at('2026-12-03T09:15:00-08:00');
+  expect(await t.check(state)).toBeUndefined();
+  t.at('2026-12-03T09:25:00-08:00');
+  expect(await t.check(state)).toMatchObject({ phase: 'day' });
+  expect(state.lastRoutineAt).toBe(moved);
+  expect(state.nextAt).toBe(Date.parse('2026-12-03T09:55:00-08:00'));
+  t.at('2026-12-03T10:50:00-08:00');
+  expect(await t.check(state)).toBeUndefined();
+  expect(state.nextAt).toBe(Date.parse('2026-12-03T23:30:00-08:00'));
+  t.at('2026-12-03T23:30:00-08:00');
+  expect(await t.check(state)).toMatchObject({ phase: 'bedtime' });
+});
+
+it('does not skip the protected morning if the routine window already closed', async () => {
+  const t = timeline('2026-12-03T11:00:00-08:00', {
+    routine: { windowStart: '08:00', windowEnd: '10:00', intervalMinutes: 30 },
+  });
+  const state: LiveScheduleState = {};
+  t.interval('2026-12-02T23:55:00-08:00', '2026-12-03T10:59:00-08:00');
+  expect(await t.check(state)).toMatchObject({ phase: 'morning', outcome: 'wake_enqueued' });
+  expect(state.nextAt).toBe(Date.parse('2026-12-04T00:15:00-08:00'));
+});
+
+it('allows extending caretaker routine past the morning cutoff, but never past configured bedtime', async () => {
+  const t = timeline('2026-12-03T22:15:00-08:00', {
+    routine: { windowStart: null, windowEnd: '23:45', intervalMinutes: 30 },
+    dayEnd: '22:00',
+    bedtimeStart: '23:00',
+  });
+  const state: LiveScheduleState = { morningComplete: '2026-12-03' };
+  expect(await t.check(state)).toMatchObject({ phase: 'day' });
+  t.at('2026-12-03T22:45:00-08:00');
+  expect(await t.check(state)).toMatchObject({ phase: 'day' });
+  expect(state.nextAt).toBe(Date.parse('2026-12-03T23:00:00-08:00'));
+  t.at('2026-12-03T23:00:00-08:00');
+  expect(await t.check(state)).toMatchObject({ phase: 'bedtime' });
+});

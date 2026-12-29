@@ -267,12 +267,12 @@ export function getChannelContainerConfig(name: string): ChannelRegistration['co
  */
 export async function initChannelAdapters(
   setupFn: (adapter: ChannelAdapter) => ChannelSetup,
-  backgroundInstance?: string,
+  backgroundInstance?: string | readonly string[],
 ): Promise<void> {
   hotStartSetupFn = setupFn;
   shuttingDown = false;
   for (const [name, registration] of registry) {
-    if (name === backgroundInstance) {
+    if (typeof backgroundInstance === 'string' ? name === backgroundInstance : backgroundInstance?.includes(name)) {
       // A slow/offline Slack socket must not block the Host or independent
       // history polling from starting. Hot-start retries share this attempt.
       void startChannelAdapter(name).catch((err: unknown) =>

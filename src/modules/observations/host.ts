@@ -27,7 +27,7 @@ import { checkObservations, checkPeriodicRoutine, liveWindow, MINUTE } from '../
 import { observationContact } from '../../observations/contact.js';
 import { readCalendarContact, type ICloudCalendarReader } from '../../observations/calendar.js';
 import { createEventKitCalendarReader } from '../../observations/eventkit-calendar.js';
-import { observationEventTypes, routinePrompt } from '../../observations/preferences.js';
+import { observationEventTypes, routinePrompt, type RoutineWindow } from '../../observations/preferences.js';
 import { codexQuotaDecision, quotaNotice } from '../../observations/quota.js';
 import { createStatusFormatter, type StatusLabels } from '../../observations/status.js';
 import { requestWake } from '../../request-wake.js';
@@ -37,6 +37,7 @@ import type { Session } from '../../types.js';
 
 import { observationRoutes, type ObservationsConfig } from './config.js';
 import { setObservationDeliveryPolicy } from './delivery-policy.js';
+import { effectiveRoutine, prepareObservationsController } from './controller.js';
 import { openObservationStore } from './store.js';
 
 export async function originalDM(target: ObservationsConfig['target'], requireCodex = true) {
@@ -122,7 +123,10 @@ export function startObservationHost(
         : 'observations.sqlite',
     ),
   );
-  const state = store.readSchedule();
+  const scope = JSON.stringify([target.augentId, ruleId ?? null]);
+  let state = store.readSchedule(scope);
+  let overrides = store.readOverrides(scope);
+  let scanInFlight = false;
   let preferences = config.readSettings();
   function atlReaders(timezone: string) {
     const provider = createDeploymentATLProvider(undefined, { timezone, freshnessMs: 0 });
@@ -190,6 +194,7 @@ export function startObservationHost(
             async () => {
               const now = Date.now();
               const edited = config.readSettings();
+              const routine = effectiveRoutine(edited, ruleId, overrides);
               const zoneChanged = edited.timezone !== preferences.timezone;
               if (!ruleId && zoneChanged) readers = atlReaders(edited.timezone);
               if (
@@ -199,7 +204,7 @@ export function startObservationHost(
                 edited.dayEnd !== preferences.dayEnd ||
                 edited.bedtimeStart !== preferences.bedtimeStart
               ) {
-                const window = !ruleId && liveWindow(now, edited.timezone, state, edited);
+                const window = !ruleId && liveWindow(now, edited.timezone, state, edited, routine);
                 if (
                   window &&
                   window.phase === state.phase &&
@@ -275,17 +280,27 @@ export function startObservationHost(
                 void requestWake(address.session, 'inbound-message').catch(() => {});
                 return 'wake_enqueued';
               };
-              const rule = ruleId && edited.routineWindows?.[ruleId];
+              const rule = ruleId && (routine as RoutineWindow | undefined);
               // Missing window leaves an otherwise wired periodic target dormant.
               if (ruleId && !rule) return;
               const previousDue = state.nextAt;
               const previousPlan = state.routinePlan;
-              const result = rule
-                ? await checkPeriodicRoutine(edited.timezone, rule, state, admit)
-                : await checkObservations({ ...edited, sleepTypeIds: config.sleepTypeIds }, state, readers!, admit);
-              if (result || state.nextAt !== previousDue || state.routinePlan !== previousPlan)
-                store.saveCheck(state, result && { ...result, type: 'check', role });
-              checkAt = result ? (result.nextAt ? Date.parse(result.nextAt) : Infinity) : (state.nextAt ?? 0);
+              scanInFlight = true;
+              try {
+                const result = rule
+                  ? await checkPeriodicRoutine(edited.timezone, rule, state, admit)
+                  : await checkObservations(
+                      { ...edited, routine, sleepTypeIds: config.sleepTypeIds },
+                      state,
+                      readers!,
+                      admit,
+                    );
+                if (result || state.nextAt !== previousDue || state.routinePlan !== previousPlan)
+                  store.saveCheck(state, result && { ...result, type: 'check', role });
+                checkAt = result ? (result.nextAt ? Date.parse(result.nextAt) : Infinity) : (state.nextAt ?? 0);
+              } finally {
+                scanInFlight = false;
+              }
             },
             1000,
           ),
@@ -382,6 +397,53 @@ export function startObservationHost(
   }
 
   return {
+    async control(caller: Session, name: unknown, args: unknown) {
+      // Caller identity is supplied by the Host outbox, never by tool arguments.
+      if (
+        !config.controllerEnabled ||
+        config.scheduleEnabled === false ||
+        closing ||
+        signal.aborted ||
+        caller.id !== target.sessionId ||
+        caller.agent_group_id !== target.augentId ||
+        caller.messaging_group_id !== target.messagingGroupId ||
+        caller.thread_id !== null ||
+        !(await originalDM(target, false)) ||
+        closing ||
+        signal.aborted
+      )
+        return { error: 'unavailable', message: 'No authorized observations-controller route for this session.' };
+      // No awaits after the gate: updates serialize on the Node event loop. Scans own the
+      // checkpoint while awaiting readers/admission; editing it then could race their save.
+      if (scanInFlight)
+        return {
+          error: 'busy',
+          message: 'An Observations check is in progress. Read the settings again after it finishes.',
+        };
+      const suspended = checkAt === Infinity;
+      if (suspended && name === 'update_obs_settings')
+        return { error: 'unavailable', message: 'Routine checks are paused by the Host; edits cannot resume them.' };
+      const img = suspended ? { ...state, nextAt: undefined } : state;
+      const result = prepareObservationsController(
+        name,
+        args,
+        {
+          now: Date.now(),
+          prefs: config.readSettings(),
+          ruleId,
+          state: img,
+          overrides,
+        },
+        (updated, schedule) => {
+          const checkpoint = suspended ? state : schedule;
+          store.saveControls(scope, updated, checkpoint);
+          overrides = updated;
+          state = checkpoint;
+          if (!suspended) checkAt = 0;
+        },
+      );
+      return result;
+    },
     async defer(event: InboundEvent) {
       if (!config.quota || closing || replaying.has(event) || event.channelType !== 'slack') return false;
       const address = await originalDM(target);
@@ -456,6 +518,11 @@ export function startObservationHost(
 
 type Runtime = ReturnType<typeof startObservationHost>;
 const runtimes = new Map<string, Runtime>();
+export async function runObservationsController(caller: Session, name: unknown, args: unknown) {
+  const runtime = runtimes.get(caller.id);
+  if (!runtime) return { error: 'unavailable', message: 'No active Observations route for this session.' };
+  return runtime.control(caller, name, args);
+}
 registerMessageInterceptor(async (event) => {
   for (const runtime of runtimes.values()) if (await runtime.defer(event)) return true;
   return false;

@@ -1,13 +1,16 @@
 # Augent runtime features
 
 See the [Augent settings example](fixtures/augents-settings.example.json) for
-the deployment-facing configuration shape. The example is not a Host
-configuration file: the deployment launcher translates settings and private
-session bindings into Host configuration.
+the deployment-facing configuration shape, and the [multi-Augent deployment guide](augents-deployment.md) for the launcher and migration. The launcher compiles the two user settings files and private enrollment bindings into Host routing and permissions.
 
 | Feature | Default | Behavior |
 | --- | --- | --- |
 | `schedule_checkin` | Deployment choice | Allow [Observations](augents-observations.md) check-ins. |
+| `observations_controller` | Off | Permit bounded edits to the Augent’s own routine settings, if its schedule is enabled. |
+| `workspace` | Off | Read/write access to its own workspace. |
+| `sync_files` | Off | Read-only copies of the user's selected file references. |
+| `atl` | Off | Scoped ATL queries and logging; caretaker only. |
+| `calendar` | Off | Scoped queries of that Augent's own authorized Calendar reader. |
 | `augent_notes` | On | Enable one Markdown working note per Augent. |
 | `self_awaken` | On | Enable one-time wakes for the configured private session. |
 | `nanoclaw_memory` | Off | Enable the separate, scoped NanoClaw structured-memory tools. |
@@ -15,7 +18,7 @@ session bindings into Host configuration.
 
 The Augents tools use the separate local stdio MCP server `augents`. NanoClaw
 tools, including optional structured memory, stay on `nanoclaw`. Each Augents
-feature exposes its own tool set; if both are disabled there is no `augents`
+feature exposes its own tool set; if none is enabled there is no `augents`
 server. Codex qualifies the tool names with `mcp__augents__`.
 
 - Working notes: `working_note_read` returns the note and its Host-maintained
@@ -31,12 +34,12 @@ server. Codex qualifies the tool names with `mcp__augents__`.
 
 The deployment may select a Codex model, reasoning effort, and context window
 via `model_params` without changing the provider's compaction threshold.
-A deployment can combine `persona.md` and `augent-instructions.md` into
+The generic launcher combines each Augent's private `persona.md` and the shared English [`augent-instructions.md`](../templates/augents/augent-instructions.md) into
 `instructions.prepend.md`. When the combined text starts with `# Persona`
 and includes a top-level `# Augent Instructions`, both headings are kept
 before the NanoClaw runtime contract, without another wrapper. Older
 standing instructions still receive the `# Augent Instructions` wrapper.
-Edit the deployment's source files, not the generated `AGENTS.md`; the Host
+Edit the Augent's own persona, not the generated `AGENTS.md`; the Host
 rebuilds it at runner startup. Feature-specific tool instructions load separately.
 Keep live credentials, bindings, notes, and transcripts out of the Framework
 checkout.
@@ -47,8 +50,8 @@ The Augents container build installs the pinned stdio server from its lockfile.
 Rebuild the agent image to include it. For an existing image that cannot be
 rebuilt yet, install the same dependency in the assembled runner source:
 `npm ci --ignore-scripts --prefix container/agent-runner/src/filesystem-mcp`.
-The deployment launcher sets `NANOCLAW_AUGENT_WORKSPACE` and
-`NANOCLAW_AUGENT_SYNC_FILES` independently, scoped to one configured
+The Host derives `NANOCLAW_AUGENT_WORKSPACE` and
+`NANOCLAW_AUGENT_SYNC_FILES` for each runner from its exact configured
 group/session. Both are off unless explicitly enabled by the deployment.
 
 - `workspace` exposes the session's existing `/workspace/work/` as writable.
@@ -80,7 +83,7 @@ or model-callable permanent-delete tool is exposed.
 ## Optional Augent aTimeLogger tools
 
 Install the pinned Host bridge with `npm ci --ignore-scripts --prefix src/atl-mcp-bridge`.
-The private launcher opts in for a single stable group/session. The Host uses
+The caretaker's route explicitly opts in for its own stable group/session. The Host uses
 `ATL_TOKEN` from the deployment environment file; the runner and model never
 receive the credential. The Augents MCP exposes four upstream read tools and
 `log_interval`, the only write tool. The Host rechecks the list and original

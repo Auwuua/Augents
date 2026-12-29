@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 export const routinePrompt =
-  '此为 Observations 模块的定期唤醒。请结合用户当前状态和上下文判断是否有联系用户的必要，或自行安排任务。下次例行检查时间见 nextCheckAt 字段。';
+  "This is a routine wake from the Observations module. Use this time as you see fit, guided by your persona, interests, responsibilities, and the available context. You may explore something, work on a task, contact the user, or simply remain silent. See nextCheckAt for the next routine check.";
 
 export interface RoutineWindow {
   windowStart: string;
@@ -11,13 +11,14 @@ export interface RoutineWindow {
 }
 export function parseRoutineWindow(value: unknown): RoutineWindow {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid periodic routine window');
-  const { windowStart, windowEnd, intervalMinutes = 180 } = value as Partial<RoutineWindow>;
+  const { windowStart, windowEnd, intervalMinutes = 30 } = value as Partial<RoutineWindow>;
   if (
     !localTime(windowStart) ||
     !localTime(windowEnd) ||
     windowStart === windowEnd ||
     !Number.isInteger(intervalMinutes) ||
-    intervalMinutes < 1
+    intervalMinutes < 15 ||
+    intervalMinutes > 90
   )
     throw new Error('Invalid periodic routine window');
   return { windowStart, windowEnd, intervalMinutes };
@@ -98,6 +99,9 @@ function parsePreferences(raw: string, fallback: ObservationTiming): Observation
     !localTime(dayEnd) ||
     !localTime(bedtimeStart) ||
     dayEnd === morningStart ||
+    !Number.isInteger(dayIntervalMinutes) ||
+    dayIntervalMinutes < 15 ||
+    dayIntervalMinutes > 90 ||
     minutesSinceMorning(dayEnd, morningStart) > minutesSinceMorning(bedtimeStart, morningStart) ||
     [dayIntervalMinutes, morningIntervalMinutes, bedtimeIntervalMinutes].some(
       (minutes) => !Number.isFinite(minutes) || minutes <= 0,

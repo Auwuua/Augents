@@ -214,28 +214,31 @@ at 00:15. A failed/stale current ATL read never becomes an idle observation.
 
 At a daytime scan a fresh idle or paused state can wake the Augent immediately;
 the latest saved activity is optional context, not a gate. For running timers,
-all currently running segments must be known focus categories and at least 60
-minutes old. Each eligible 30-minute check can wake the Augent again, including
-during the same continuous focus segment. Duplicate admission of a single
-check is still prevented; the Augent may decline to send a message.
-Exercise, Sleep,
-unknown categories, and uncertain start times do not qualify. Running scans
+all currently running segments must be known focus categories (Study, Work,
+or Other) with a valid start time. There is no minimum focus duration. Each
+eligible scheduled check can wake the Augent again during the same segment,
+even if it just began. This does not change the check interval, trigger
+an immediate wake when a timer starts, or require the Augent to send a
+message. Duplicate admission of one check is still prevented.
+Exercise, Sleep, unknown categories, and uncertain start times do not qualify.
+Running scans
 use the current-state response and never fetch interval history. Calendar
 context is added for eligible checks and never vetoes one. See the separate
 CLI section above for the historical offline simulation policy.
 
-**Window-only routes** are opt-in. Add an entry to `routineTargets` in the
-private Host integration config: `{"ruleId":"friend","target":{...}}`,
+**Window-only routes** are opt-in. The [generic deployment launcher](augents-deployment.md) generates their wiring from stable Augent IDs. In the lower-level Host configuration, add an entry to `routineTargets`: `{"ruleId":"friend","target":{...}}`,
 using a different Augent, existing DM and session. Omit the top-level caretaker
 `target` and `sleepTypeIds` for a window-only installation. Set
 `routineWindows.friend` in `observations-settings.json` to
-`{"windowStart":"19:00","windowEnd":"22:00","intervalMinutes":180}`.
+`{"windowStart":"19:00","windowEnd":"22:00","intervalMinutes":30}`.
 The clock is local to the settings timezone; the window is half-open, including
 its start but not its end. The first slot is at the start, subsequent slots
-use the configured interval (default 180 minutes); with these example hours
-there is one opportunity per evening. An overnight window may cross midnight.
+use the configured interval (default 30 minutes for every route). With these example
+hours, checks run 19:00 through 21:30 unless the agent adjusts its schedule. An overnight window may cross midnight.
 Old slots are never replayed after downtime. A window spec alone does not create
 or enable an account. Each target has an independent optional `scheduleEnabled` flag. A wired window-only rule without a matching window is dormant.
+
+With the generic launcher, the rule ID and the `routineWindows` key are the same stable Augent ID, for example `AugentB`.
 
 The window-only path does not initialize or call the ATL provider, obtain
 working notes, or share the caretaker's Calendar reader. Explicitly give that
@@ -244,8 +247,33 @@ otherwise its payload is empty. This does not grant calendar/ATL query tools.
 Each window-only route has its own durable next-check and receipts, keyed by rule
 and target, and verifies its exact DM at admission and delivery. The default
 caretaker keeps its original store. These Host-owned checks do not modify or
-schedule entries in the separate one-time `augent-scheduler`. No Augent tools
-to edit rule parameters or the next check are exposed in this phase.
+schedule entries in the separate one-time `augent-scheduler`.
+
+### Optional observations-controller tools
+
+Set `controllerEnabled: true` on the caretaker wiring, or on an individual
+entry in `routineTargets`. An absent/false grant or disabled schedule denies
+access. The Host binds calls to the active original DM, Augent and session.
+This feature neither creates a route nor grants ATL, Calendar or other access.
+
+`get_obs_settings({})` returns the local timezone, effective interval and
+window, next scheduled **routine check** (or null), and an `editable` object.
+`update_obs_settings` accepts a partial update and returns the same fields
+plus `previousNextCheckAt`. Overlapping/invalid changes are rejected as one
+unit. Agent overrides and pending-check state are persisted together, scoped
+to the route and Augent; user settings JSON is not rewritten. There is no
+reset tool or target ID. Both routes can set a 15–90 minute interval and
+window boundaries. Only the caretaker can set an unstarted routine check
+directly with `nextCheckAt`. Both returned check times use local
+`YYYY-MM-DD HH:mm` (or `null`); the timezone remains read-only, and wake
+packets keep their compact time format. The new time must be future, inside
+the routine window, and at most one effective interval away from the
+currently scheduled check. Repeating the same value leaves the time unchanged.
+If the interval is also edited, the requested time sets the next check and
+future checks continue at the new cadence. Morning/bedtime, filters, source
+policy, and quota rules are protected. See
+[the English tool instructions](../container/agent-runner/src/mcp-tools/observations-controller.instructions.md)
+for input examples, time semantics and failure handling.
 
 The Host stores the schedule checkpoint and admission, delivery, and skip
 receipts in private `data/observations.sqlite`. It enqueues an observation
@@ -274,9 +302,11 @@ for regular checks in each phase. The previous grace parameters and
 `daytimeCheckIn` prompt are no longer used. `prompts` accepts
 `morningGreeting`, `routineAwaken`, and `bedtimeCheckIn`. Valid settings are
 reloaded without restarting; partial edits keep the last valid values.
-Morning always requests a message. Routine wakes are opportunities to act or
-stay silent; they are not instructions to always contact the user. Bedtime
-can also skip. The older `reminderPolicy` remains a bedtime fallback.
+Morning always requests a message. The shared `routineAwaken` prompt gives
+each Augent time to explore, work on a task, contact the user, or stay silent,
+guided by its own persona, interests, responsibilities, and available context.
+It does not grant additional tool permissions or change eligibility or timing.
+Bedtime can also skip. The older `reminderPolicy` remains a bedtime fallback.
 The Host records an Augent skip as such and records a send after Slack confirms
 delivery. It validates the route and freshness at delivery.
 

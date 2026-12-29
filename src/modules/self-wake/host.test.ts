@@ -11,16 +11,31 @@ const fixture = vi.hoisted(() => ({
   quota: vi.fn(),
   write: vi.fn(),
   address: vi.fn(),
+  routes: [] as ObservationsConfig[],
+}));
+vi.mock('../../config.js', () => ({
+  get DATA_DIR() {
+    return fixture.dir;
+  },
+}));
+vi.mock('../observations/config.js', () => ({ observationRoutes: () => fixture.routes }));
+vi.mock('../../augent-tool-policy.js', () => ({
+  selfWakeEnabled: (_group: string, session: string) => session !== 'disabled-session',
 }));
 vi.mock('../../delivery.js', () => ({ registerDeliveryAction: vi.fn() }));
 vi.mock('../../session-manager.js', () => ({ sessionDir: () => fixture.dir, writeSessionMessage: fixture.write }));
 vi.mock('../../channels/channel-registry.js', () => ({
   getChannelAdapterExact: () => ({ isConnected: () => fixture.connected }),
 }));
-vi.mock('../../gateway-providers/index.js', () => ({ getGatewayProvider: () => ({ readCodexQuota: fixture.quota }), resetGatewayProvider: vi.fn() }));
+vi.mock('../../gateway-providers/index.js', () => ({
+  getGatewayProvider: () => ({ readCodexQuota: fixture.quota }),
+  resetGatewayProvider: vi.fn(),
+}));
 vi.mock('../observations/host.js', () => ({ originalDM: fixture.address }));
 
-import { enqueueDueWake } from './host.js';
+import { startHostModules, stopHostModules, type HostStartContext } from '../../host-lifecycle.js';
+import type { Session } from '../../types.js';
+import { enqueueDueWake, handleSelfWakeRequest } from './host.js';
 import { openWakeQueue, type WakeQueue } from './queue.js';
 
 const group = 'fixture-group';
@@ -130,4 +145,63 @@ it('reconciles a crash after the mailbox insert without another write', async ()
   await enqueueDueWake(queue, config, signal);
   expect(fixture.write).not.toHaveBeenCalled();
   expect(queue.list(session, due)).toEqual([]);
+});
+
+it('starts independent self-wake routes including a schedule-disabled route, and denies other sessions', async () => {
+  const companion = {
+    ...config,
+    ruleId: 'friend',
+    target: { ...target, augentId: 'friend-group', sessionId: 'friend-session' },
+    scheduleEnabled: false,
+  };
+  fixture.routes = [
+    config,
+    companion,
+    {
+      ...config,
+      target: { ...target, augentId: 'disabled-group', sessionId: 'disabled-session' },
+    },
+  ] as ObservationsConfig[];
+  fixture.address.mockImplementation(async (t: ObservationsConfig['target']) => ({
+    session: { id: t.sessionId, agent_group_id: t.augentId },
+    group: { platform_id: t.augentId === 'friend-group' ? 'slack:DFRIEND' : 'slack:DCARER' },
+    instance: 'test',
+  }));
+  const caller = (t: { augentId: string; sessionId: string }): Session =>
+    ({ id: t.sessionId, agent_group_id: t.augentId }) as Session;
+  const request = (id: number) => ({
+    requestId: 'wake-' + String(id).padStart(36, '0'),
+    operation: 'schedule',
+    args: { scheduledFor: iso(base + 1000), content: 'Wake ' + id },
+  });
+  const frame = () => JSON.parse(fixture.write.mock.lastCall![2].content).frame;
+  await startHostModules({ signal } as HostStartContext);
+  try {
+    await handleSelfWakeRequest(request(1), caller(target));
+    expect(frame().ok).toBe(true);
+    await handleSelfWakeRequest(request(2), caller(companion.target));
+    expect(frame().ok).toBe(true);
+    await handleSelfWakeRequest(request(3), caller({ augentId: 'disabled-group', sessionId: 'disabled-session' }));
+    expect(frame().ok).toBe(false);
+    await handleSelfWakeRequest(request(4), caller({ augentId: 'friend-group', sessionId: session }));
+    expect(frame().ok).toBe(false);
+    await handleSelfWakeRequest(
+      { ...request(5), operation: 'cancel', args: { id: request(1).requestId } },
+      caller(companion.target),
+    );
+    expect(frame().data.status).toBe('not_found');
+    await handleSelfWakeRequest({ ...request(6), operation: 'list' }, caller(companion.target));
+    expect(frame().data.map((x: { id: string }) => x.id)).toEqual([request(2).requestId]);
+    fixture.write.mockClear();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(fixture.write.mock.calls.map(([g, s, m]) => [g, s, m.platformId]).sort()).toEqual(
+      [
+        [group, session, 'slack:DCARER'],
+        ['friend-group', 'friend-session', 'slack:DFRIEND'],
+      ].sort(),
+    );
+  } finally {
+    await stopHostModules();
+    fixture.routes = [];
+  }
 });

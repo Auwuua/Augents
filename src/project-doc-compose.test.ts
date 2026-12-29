@@ -1,8 +1,13 @@
 import fs from 'fs';
 import path from 'path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, test, vi } from 'vitest';
 
 const TEST_ROOT = vi.hoisted(() => '/tmp/nanoclaw-project-doc-compose-test');
+
+vi.mock('./modules/observations/config.js', () => ({
+  observationsControllerEnabled: (group: string, session: string) =>
+    group === 'controller-group' && session === 'controller-session',
+}));
 
 vi.mock('./paths.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./paths.js')>();
@@ -535,4 +540,16 @@ it('loads scheduler tool instructions only for the enabled Augent', async () => 
   } finally {
     vi.unstubAllEnvs();
   }
+});
+
+test('Observations instructions are composed only for the enabled original session', async () => {
+  const ag = await seed('controller-group', 'controller');
+  const dir = groupDirOf(ag.folder);
+  const render = async (sessionId?: string) => {
+    await composeGroupProjectDoc(ag, dir, CLAUDE_SPEC, undefined, sessionId);
+    return fs.readFileSync(path.join(dir, CLAUDE_SPEC.fileName), 'utf-8');
+  };
+  expect(await render()).not.toContain('get_obs_settings');
+  expect(await render('other-session')).not.toContain('get_obs_settings');
+  expect(await render('controller-session')).toContain('get_obs_settings');
 });

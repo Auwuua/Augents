@@ -1,4 +1,4 @@
-import { augentNotesEnabled, patchAugentNote, readAugentNote } from './augent-notes.js';
+import { augentNotesFile, patchAugentNote, readAugentNote } from './augent-notes.js';
 import { registerDeliveryAction } from './delivery.js';
 import { unguarded } from './guard/index.js';
 import { log } from './log.js';
@@ -11,10 +11,10 @@ export async function handleAugentNoteRequest(content: Record<string, unknown>, 
 
   let frame: { ok: true; data: unknown } | { ok: false; error: string };
   // Use the live mailbox identity, never identifiers or paths supplied by the model.
-  if (!augentNotesEnabled(session.agent_group_id, session.id)) {
+  const file = augentNotesFile(session.agent_group_id, session.id);
+  if (!file) {
     frame = { ok: false, error: 'Working notes are not enabled for this session.' };
   } else {
-    const file = process.env.NANOCLAW_AUGENT_NOTES_FILE!;
     try {
       if (operation === 'read') {
         frame = { ok: true, data: readAugentNote(file) };

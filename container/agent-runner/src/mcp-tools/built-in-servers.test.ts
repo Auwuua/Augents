@@ -92,3 +92,13 @@ test('Calendar is an independent, opt-in Augents package with two read tools', a
   expect((await catalog(enabled.augents!)).tools).toEqual(['calendar_list_events', 'calendar_search_events']);
   expect((await catalog(enabled.nanoclaw!)).tools).not.toContain('calendar_search_events');
 });
+
+test('Observations controller exposes only two tools on the Augents server when enabled', async () => {
+  const enabled = builtInMcpServers(src, { NANOCLAW_OBSERVATIONS_CONTROLLER: '1' });
+  expect(await catalog(enabled.augents!)).toEqual({
+    name: 'augents',
+    tools: ['get_obs_settings', 'update_obs_settings'],
+  });
+  expect((await catalog(enabled.nanoclaw!)).tools).not.toContain('get_obs_settings');
+  expect(builtInMcpServers(src, { NANOCLAW_OBSERVATIONS_CONTROLLER: '0' }).augents).toBeUndefined();
+});

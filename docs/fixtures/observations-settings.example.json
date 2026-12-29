@@ -7,14 +7,18 @@
   "morningIntervalMinutes": 15,
   "bedtimeIntervalMinutes": 15,
   "prompts": {
-    "morningGreeting": "Send a brief morning greeting and ask how the user is doing.",
-    "bedtimeCheckIn": "The bedtime check found no running sleep timer. Use the conversation to decide whether to send a brief bedtime reminder."
+    "morningGreeting": "The Observations module has determined that the user has finished sleeping. Send the user a message asking how they are doing and encouraging them to get up. Relate it to their schedule for today and the conversation context where appropriate.",
+    "routineAwaken": "This is a routine wake from the Observations module. Use this time as you see fit, guided by your persona, interests, responsibilities, and the available context. You may explore something, work on a task, contact the user, or simply remain silent. See nextCheckAt for the next routine check.",
+    "bedtimeCheckIn": "The Observations module has determined that the user has not gone to sleep. Send the user a message asking how they are doing and encouraging them to go to bed. If the user has not replied to earlier reminders, continue reminding them. Skip this reminder only if the user has already said that this reminder or the current period should be skipped."
   },
   "routineWindows": {
-    "friend": {
+    "AugentB": {
       "windowStart": "19:00",
       "windowEnd": "22:00",
-      "intervalMinutes": 180
+      "intervalMinutes": 30
     }
-  }
+  },
+  "sleepTypeIds": [
+    "SYNTHETIC_SLEEP_CATEGORY"
+  ]
 }

@@ -1,5 +1,7 @@
+import { augentRoute, configuredAugentRoutes } from './augent-route-policy.js';
 /** An explicit private-session opt-in; never infer permission from tool arguments. */
 export function hasAugentsMemoryTools(group: string, session?: string): boolean {
+  if (configuredAugentRoutes() !== undefined) return !!session && augentRoute(group, session)?.features.nanoclaw_memory === true;
   return Boolean(group && session && group === process.env.NANOCLAW_MEMORY_GROUP_ID &&
     session === process.env.NANOCLAW_MEMORY_SESSION_ID);
 }

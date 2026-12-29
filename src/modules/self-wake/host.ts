@@ -11,7 +11,8 @@ import { log } from '../../log.js';
 import { codexQuotaDecision } from '../../observations/quota.js';
 import { sessionDir, writeSessionMessage } from '../../session-manager.js';
 import type { Session } from '../../types.js';
-import { observationsConfig, type ObservationsConfig } from '../observations/config.js';
+import { observationRoutes, type ObservationsConfig } from '../observations/config.js';
+import { selfWakeEnabled } from '../../augent-tool-policy.js';
 import { originalDM } from '../observations/host.js';
 import { openWakeQueue, wakePacket, type WakeQueue } from './queue.js';
 
@@ -93,12 +94,13 @@ interface Runtime {
   timer: NodeJS.Timeout;
   running?: Promise<void>;
 }
-let runtime: Runtime | undefined;
+const runtimes = new Map<string, Runtime>();
+let sharedQueue: WakeQueue | undefined;
 
 export async function handleSelfWakeRequest(content: Record<string, unknown>, session: Session) {
   const { requestId, operation, args } = content;
   if (typeof requestId !== 'string' || !/^wake-[a-f0-9-]{36}$/.test(requestId)) return;
-  const current = runtime;
+  const current = runtimes.get(session.id);
   const input = args as Record<string, unknown> | undefined;
   let frame: { ok: true; data: unknown } | { ok: false; error: string };
   try {
@@ -110,7 +112,7 @@ export async function handleSelfWakeRequest(content: Record<string, unknown>, se
       !(await originalDM(target))
     ) {
       frame = { ok: false, error: 'Self-awaken is not enabled for this session.' };
-    } else if (runtime !== current) {
+    } else if (runtimes.get(session.id) !== current || !selfWakeEnabled(session.agent_group_id, session.id)) {
       frame = { ok: false, error: 'Self-awaken is not available right now.' };
     } else if (operation === 'schedule' && input && typeof input === 'object' && !Array.isArray(input)) {
       frame = { ok: true, data: current!.queue.schedule(session.id, requestId, input, Date.now()) };
@@ -140,26 +142,31 @@ registerDeliveryAction(
 );
 
 onHostStart(({ signal }) => {
-  const config = observationsConfig();
-  if (!config || process.env.NANOCLAW_SELF_WAKE !== '1') return;
+  const configs = observationRoutes().filter(({ target }) => selfWakeEnabled(target.augentId, target.sessionId));
+  if (!configs.length) return;
   fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
   const queue = openWakeQueue(path.join(DATA_DIR, 'augents-self-wake.sqlite'));
-  const timer = setInterval(() => {
-    const current = runtime;
-    if (!current || current.running || signal.aborted) return;
-    current.running = enqueueDueWake(queue, config, signal)
-      .catch(() => log.warn('Self-awaken queue check failed'))
-      .finally(() => {
-        current.running = undefined;
-      });
-  }, 1000).unref();
-  runtime = { config, queue, timer };
+  sharedQueue = queue;
+  for (const config of configs) {
+    const { sessionId } = config.target;
+    const timer = setInterval(() => {
+      const current = runtimes.get(sessionId);
+      if (!current || current.running || signal.aborted) return;
+      current.running = enqueueDueWake(queue, config, signal)
+        .catch(() => log.warn('Self-awaken queue check failed'))
+        .finally(() => {
+          current.running = undefined;
+        });
+    }, 1000).unref();
+    runtimes.set(sessionId, { config, queue, timer });
+  }
 });
 onHostShutdown(async () => {
-  const current = runtime;
-  runtime = undefined;
-  if (!current) return;
-  clearInterval(current.timer);
-  await current.running;
-  current.queue.close();
+  const running = [...runtimes.values()];
+  runtimes.clear();
+  const queue = sharedQueue;
+  sharedQueue = undefined;
+  for (const current of running) clearInterval(current.timer);
+  await Promise.all(running.map((current) => current.running));
+  queue?.close();
 });

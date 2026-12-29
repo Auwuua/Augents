@@ -4,6 +4,7 @@ import './augent-atl.js';
 import './augent-calendar.js';
 import './augent-scheduler.js';
 import './augent-workspace.js';
+import './observations-controller.js';
 import '../mailbox/compose.js';
 import { getAgentMailbox, readMailboxContext } from '../mailbox/index.js';
 import { startMcpServer } from './server.js';

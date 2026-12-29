@@ -1,3 +1,4 @@
+import { configuredAugentRoutes } from './augent-route-policy.js';
 import path from 'node:path';
 import { DATA_DIR } from './config.js';
 import { sessionsBaseDir, writeSessionMessage } from './session-manager.js';
@@ -13,11 +14,16 @@ let timer: NodeJS.Timeout | undefined;
 onHostStart(({ signal }) => {
   const group = process.env.NANOCLAW_AUGENT_FILES_GROUP_ID;
   const session = process.env.NANOCLAW_AUGENT_FILES_SESSION_ID;
-  if (!group || !session) return;
+  const configured = configuredAugentRoutes();
+  const scopes = configured === undefined
+    ? group && session ? [{augentId: group, sessionId: session}] : []
+    : configured.map((route) => route.target);
+  if (!scopes.length) return;
   const sweep = () => {
     if (signal.aborted) return;
     try {
-      const removed = purgeWorkspaceDeletes(storage, group, session);
+      const removed = scopes.reduce((count, scope) =>
+        count + purgeWorkspaceDeletes(storage, scope.augentId, scope.sessionId), 0);
       if (removed) log.info('Expired workspace deletions purged', { count: removed });
     } catch { log.warn('Workspace deletion maintenance deferred'); }
   };

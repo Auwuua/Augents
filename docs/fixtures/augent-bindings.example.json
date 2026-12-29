@@ -1,0 +1,34 @@
+{
+  "AugentA": {
+    "groupFolder": "my-augent-a",
+    "slackCredentialSuffix": "A",
+    "target": {
+      "augentId": "ag-example-a",
+      "sessionId": "sess-example-a",
+      "messagingGroupId": "mg-example-a",
+      "ownerUserId": "slack:UTEST",
+      "platformId": "slack:DTESTA",
+      "instance": "slack-a"
+    },
+    "leanCodex": true,
+    "quota": {
+      "minimumRemainingPercent": 2
+    }
+  },
+  "AugentB": {
+    "groupFolder": "my-augent-b",
+    "slackCredentialSuffix": "B",
+    "target": {
+      "augentId": "ag-example-b",
+      "sessionId": "sess-example-b",
+      "messagingGroupId": "mg-example-b",
+      "ownerUserId": "slack:UTEST",
+      "platformId": "slack:DTESTB",
+      "instance": "slack-b"
+    },
+    "leanCodex": true,
+    "quota": {
+      "minimumRemainingPercent": 2
+    }
+  }
+}

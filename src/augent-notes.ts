@@ -1,3 +1,4 @@
+import { augentRoute, configuredAugentRoutes } from './augent-route-policy.js';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -9,12 +10,20 @@ export interface AugentNote {
 }
 
 export function augentNotesEnabled(groupId: string, sessionId?: string): boolean {
-  return Boolean(
+  return !!augentNotesFile(groupId, sessionId);
+}
+
+export function augentNotesFile(groupId: string, sessionId?: string): string | undefined {
+  if (configuredAugentRoutes() !== undefined) {
+    const route = augentRoute(groupId, sessionId);
+    return route?.features.augent_notes ? route.paths.notes : undefined;
+  }
+  return (
     process.env.NANOCLAW_AUGENT_NOTES_FILE &&
     groupId &&
     groupId === process.env.NANOCLAW_AUGENT_NOTES_GROUP_ID &&
-    (sessionId === undefined || (!!sessionId && sessionId === process.env.NANOCLAW_AUGENT_NOTES_SESSION_ID)),
-  );
+    (sessionId === undefined || (!!sessionId && sessionId === process.env.NANOCLAW_AUGENT_NOTES_SESSION_ID))
+  ) ? process.env.NANOCLAW_AUGENT_NOTES_FILE : undefined;
 }
 
 export function readAugentNote(file: string): AugentNote {
@@ -31,8 +40,10 @@ export function readAugentNote(file: string): AugentNote {
 }
 
 export function morningAugentNote(phase: string, groupId: string, sessionId: string): AugentNote | undefined {
-  if (phase !== 'morning' || !augentNotesEnabled(groupId, sessionId)) return;
-  const note = readAugentNote(process.env.NANOCLAW_AUGENT_NOTES_FILE!);
+  if (phase !== 'morning') return;
+  const file = augentNotesFile(groupId, sessionId);
+  if (!file) return;
+  const note = readAugentNote(file);
   if (note.text.trim()) return note;
 }
 

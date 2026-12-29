@@ -12,6 +12,8 @@ import os from 'os';
 import path from 'path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { augentSyncPaths } from './augent-synced-files.js';
+import { augentNotesFile } from './augent-notes.js';
 import { CONTAINER_CPU_LIMIT, CONTAINER_MEMORY_LIMIT } from './config.js';
 import type { ContainerConfig } from './container-config.js';
 import {
@@ -34,7 +36,18 @@ vi.mock('./log.js', () => ({
   log: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn(), fatal: vi.fn() },
 }));
 
-afterEach(() => resetGatewayProvider());
+const policies = vi.hoisted(() => ({routes: undefined as import('./augent-route-policy.js').AugentRoute[] | undefined}));
+vi.mock('./augent-route-policy.js', () => ({
+  configuredAugentRoutes: () => policies.routes,
+  augentRoute: (group: string, session?: string) => policies.routes?.find(({target}) =>
+    target.augentId === group && (session === undefined || target.sessionId === session)),
+}));
+
+afterEach(() => {
+  resetGatewayProvider();
+  policies.routes = undefined;
+  vi.unstubAllEnvs();
+});
 
 describe('resolveProviderName', () => {
   it('prefers session over container config', () => {
@@ -106,14 +119,15 @@ const mounts: VolumeMount[] = [
 
 function compose(
   overrides: {
+    session?: Session;
     gateway?: Record<string, unknown>;
     contribution?: Record<string, unknown>;
     containerConfig?: ContainerConfig;
   } = {},
 ) {
   return composeSessionSpec({
-    agentGroup,
-    session,
+    agentGroup: {...agentGroup, id: overrides.session?.agent_group_id ?? agentGroup.id},
+    session: overrides.session ?? session,
     containerName: 'nanoclaw-v2-agent-one-1700000000000',
     mounts,
     containerConfig: overrides.containerConfig ?? containerConfig,
@@ -618,4 +632,47 @@ describe('syncSkillSymlinks', () => {
 
     expect(fs.readdirSync(hostDir).sort()).toEqual(['stale-link']);
   });
+});
+
+it('isolates compiled runtime features and mount source paths across Augents and sessions', () => {
+  const target = (group: string, id: string) => ({
+    augentId: group, sessionId: id, messagingGroupId: 'm-' + id, ownerUserId: 'slack:U1',
+    instance: 'slack', platformId: 'slack:D' + id,
+  });
+  const makeRoute = (group: string, id: string, caretaker: boolean) => ({
+    id, target: target(group, id), observationMode: caretaker ? 'caretaker' as const : 'none' as const,
+    features: {
+      augent_notes: true, workspace: caretaker, sync_files: true, self_awaken: true,
+      atl: true, calendar: false, nanoclaw_memory: caretaker, web_search: caretaker ? 'provider' as const : 'off' as const,
+    },
+    modelParams: {model: group, effort: caretaker ? 'high' : 'low', window: 272000},
+    paths: {output: '/tmp/' + id + '/output', manifest: '/tmp/' + id + '/manifest', notes: '/tmp/' + id + '/notes'},
+  });
+  policies.routes = [makeRoute('agent-1', 'session-1', true), makeRoute('agent-2', 'session-2', false)];
+  const env = (group: string, id: string) => compose({
+    session: {...session, agent_provider:'codex', agent_group_id:group, id},
+  }).containers[0]!.env;
+  expect(env('agent-1', 'session-1')).toMatchObject({
+    NANOCLAW_CODEX_MODEL: 'agent-1', NANOCLAW_AUGENT_ATL: '1', NANOCLAW_AUGENT_WORKSPACE: '1',
+    NANOCLAW_AUGENT_SYNC_FILES: '1', NANOCLAW_AUGENT_NOTES: '1', NANOCLAW_MEMORY_TOOLS: '1',
+  });
+  expect(env('agent-2', 'session-2')).toMatchObject({
+    NANOCLAW_CODEX_MODEL: 'agent-2', NANOCLAW_AUGENT_NOTES: '1', NANOCLAW_WEB_SEARCH_BACKEND: 'off',
+    NANOCLAW_SELF_WAKE: '1', NANOCLAW_AUGENT_SYNC_FILES: '1',
+  });
+  expect(env('agent-2', 'session-2')).not.toHaveProperty('NANOCLAW_AUGENT_ATL');
+  expect(env('agent-2', 'session-2')).not.toHaveProperty('NANOCLAW_AUGENT_WORKSPACE');
+  vi.stubEnv('NANOCLAW_AUGENT_NOTES_FILE', '/tmp/legacy/notes');
+  vi.stubEnv('NANOCLAW_AUGENT_NOTES_GROUP_ID', 'agent-1');
+  vi.stubEnv('NANOCLAW_AUGENT_NOTES_SESSION_ID', 'session-2');
+  expect(env('agent-1', 'session-2')).not.toHaveProperty('NANOCLAW_AUGENT_NOTES');
+  expect(augentSyncPaths('agent-1', 'session-1')?.output).toBe('/tmp/session-1/output');
+  expect(augentSyncPaths('agent-2', 'session-2')?.output).toBe('/tmp/session-2/output');
+  expect(augentSyncPaths('agent-1', 'session-2')).toBeUndefined();
+  expect(augentNotesFile('agent-1', 'session-2')).toBeUndefined();
+  expect(augentNotesFile('agent-2', 'session-2')).toBe('/tmp/session-2/notes');
+  policies.routes = [];
+  expect(env('agent-1', 'session-2')).not.toHaveProperty('NANOCLAW_AUGENT_NOTES');
+  policies.routes = undefined;
+  expect(env('agent-1', 'session-2')).toHaveProperty('NANOCLAW_AUGENT_NOTES', '1');
 });

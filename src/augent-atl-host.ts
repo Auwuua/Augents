@@ -8,7 +8,8 @@ import { registerDeliveryAction } from './delivery.js';
 import { readEnvFile } from './env.js';
 import { unguarded } from './guard/index.js';
 import { originalDM } from './modules/observations/host.js';
-import { observationsConfig } from './modules/observations/config.js';
+import { configuredAugentRoutes } from './augent-route-policy.js';
+import { observationRoute, observationsConfig } from './modules/observations/config.js';
 import { SOURCE_ROOT } from './paths.js';
 import { writeSessionMessage } from './session-manager.js';
 import type { Session } from './types.js';
@@ -49,7 +50,8 @@ export async function handleAugentAtl(content: Record<string, unknown>, session:
   let result: unknown = resultError(unavailable);
   const writing = name === 'log_interval';
   try {
-    const config = observationsConfig();
+    const config = configuredAugentRoutes() === undefined ? observationsConfig() :
+      observationRoute(session.agent_group_id, session.id);
     if (config && augentAtlEnabled(session.agent_group_id, session.id) &&
         session.id === config.target.sessionId && session.agent_group_id === config.target.augentId &&
         await originalDM(config.target) && typeof name === 'string' && tools.has(name) &&

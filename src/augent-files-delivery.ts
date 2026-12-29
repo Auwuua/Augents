@@ -1,4 +1,4 @@
-import { augentFilesEnabled, syncAugentFiles } from './augent-synced-files.js';
+import { augentSyncPaths, syncAugentFiles } from './augent-synced-files.js';
 import { registerDeliveryAction } from './delivery.js';
 import { unguarded } from './guard/index.js';
 import { log } from './log.js';
@@ -8,10 +8,9 @@ import type { Session } from './types.js';
 export async function refreshAugentFiles(content: Record<string, unknown>, session: Session) {
   const { requestId } = content;
   if (typeof requestId !== 'string' || !/^syncfiles-[a-f0-9-]{36}$/.test(requestId)) return;
-  const manifest = process.env.NANOCLAW_AUGENT_FILES_MANIFEST;
-  const output = process.env.NANOCLAW_AUGENT_FILES_OUTPUT;
+  const { manifest, output } = augentSyncPaths(session.agent_group_id, session.id) ?? {};
   let frame = { ok: false, unavailable: 0 };
-  if (manifest && output && augentFilesEnabled('SYNC_FILES', session.agent_group_id, session.id)) {
+  if (manifest && output) {
     try {
       frame = { ok: true, ...syncAugentFiles(manifest, output) };
     } catch {

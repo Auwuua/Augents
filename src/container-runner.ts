@@ -31,9 +31,12 @@ import { updateContainerConfigScalars } from './db/container-configs.js';
 import { CONTAINER_RUNTIME_BIN } from './container-runtime.js';
 import { composeGroupProjectDoc, DEFAULT_PROJECT_DOC } from './project-doc-compose.js';
 import { augentNotesEnabled } from './augent-notes.js';
-import { augentFilesEnabled } from './augent-synced-files.js';
+import { augentFilesEnabled, augentSyncPaths } from './augent-synced-files.js';
+import { augentRoute, configuredAugentRoutes } from './augent-route-policy.js';
+import { selfWakeEnabled } from './augent-tool-policy.js';
 import { augentAtlEnabled } from './augent-atl-policy.js';
 import { augentCalendarEnabled } from './augent-calendar-policy.js';
+import { observationsControllerEnabled } from './modules/observations/config.js';
 import { hasAugentsMemoryTools } from './memory-tools-policy.js';
 import { getAgentGroup } from './db/agent-groups.js';
 import {
@@ -74,7 +77,7 @@ import { stopTypingRefresh } from './modules/typing/index.js';
 import { log } from './log.js';
 import { validateAdditionalMounts } from './modules/mount-security/index.js';
 import { AGENT_RUNNER_SOURCE_DIR, SHARED_SKILLS_DIR } from './paths.js';
-import { observationsConfig } from './modules/observations/config.js';
+import { observationRoute } from './modules/observations/config.js';
 // Provider contracts use a separate barrel so update-skills identity detection
 // remains tied to src/providers/index.ts.
 import './provider-contracts/index.js';
@@ -1197,7 +1200,7 @@ export async function resolveProviderContribution(
     context.selectedSkills,
     {
       legacyOverlay: () => Promise.resolve(fn?.({ ...context, coreOwnsProviderSurfaces: true as const }) ?? {}),
-      composeProjectDocument: (spec) => composeGroupProjectDoc(agentGroup, context.groupDir, spec),
+      composeProjectDocument: (spec) => composeGroupProjectDoc(agentGroup, context.groupDir, spec, undefined, session.id),
     },
   );
   return { provider, contribution: surfaces.contribution, surfaces };
@@ -1235,7 +1238,7 @@ export async function buildMounts(
       {
         legacyOverlay: async () => providerContribution,
         composeProjectDocument: (spec) =>
-          composeGroupProjectDoc(agentGroup, groupDir, spec, selectedSkillNames(containerConfig)),
+          composeGroupProjectDoc(agentGroup, groupDir, spec, selectedSkillNames(containerConfig), session.id),
       },
     );
     skillBackingPaths = providerSurfaces.skillBackingPaths;
@@ -1244,7 +1247,7 @@ export async function buildMounts(
 
     // Compose CLAUDE.md fresh every spawn: every instruction source inlined
     // into one flat file. See `project-doc-compose.ts`.
-    await composeGroupProjectDoc(agentGroup, groupDir, DEFAULT_PROJECT_DOC, selectedSkillNames(containerConfig));
+    await composeGroupProjectDoc(agentGroup, groupDir, DEFAULT_PROJECT_DOC, selectedSkillNames(containerConfig), session.id);
   }
 
   const mounts: VolumeMount[] = [];
@@ -1392,8 +1395,8 @@ export async function buildMounts(
 
   // Additional mounts from container config — already vetted by the allowlist.
   const extraMounts = [...(containerConfig.additionalMounts ?? [])];
-  const syncedRoot = process.env.NANOCLAW_AUGENT_FILES_OUTPUT;
-  if (syncedRoot && augentFilesEnabled('SYNC_FILES', session.agent_group_id, session.id)) {
+  const syncedRoot = augentSyncPaths(session.agent_group_id, session.id)?.output;
+  if (syncedRoot) {
     extraMounts.push({ hostPath: syncedRoot, containerPath: 'synced-files', readonly: true });
   }
   if (extraMounts.length > 0) {
@@ -1479,8 +1482,15 @@ export function composeSessionSpec(input: ComposeSessionSpecInput): SessionSpec 
     TZ: containerConfig.timezone ?? TIMEZONE,
     ...mailboxEnvironment,
   };
-  if (resolveProviderName(session.agent_provider, containerConfig.provider) === 'codex' &&
-      session.agent_group_id === process.env.NANOCLAW_MODEL_PARAMS_GROUP_ID) {
+  const compiled = configuredAugentRoutes() !== undefined;
+  const route = augentRoute(session.agent_group_id, session.id);
+  const codex = resolveProviderName(session.agent_provider, containerConfig.provider) === 'codex';
+  if (codex && route) {
+    const {model, effort, window} = route.modelParams;
+    if (model) env.NANOCLAW_CODEX_MODEL = model;
+    if (effort) env.NANOCLAW_CODEX_REASONING_EFFORT = effort;
+    if (window !== undefined) env.NANOCLAW_CODEX_CONTEXT_WINDOW = String(window);
+  } else if (!compiled && codex && session.agent_group_id === process.env.NANOCLAW_MODEL_PARAMS_GROUP_ID) {
     for (const key of ['NANOCLAW_CODEX_MODEL', 'NANOCLAW_CODEX_REASONING_EFFORT', 'NANOCLAW_CODEX_CONTEXT_WINDOW']) {
       const value = process.env[key];
       if (value) env[key] = value;
@@ -1488,23 +1498,22 @@ export function composeSessionSpec(input: ComposeSessionSpecInput): SessionSpec 
   }
   if (augentNotesEnabled(session.agent_group_id, session.id)) env.NANOCLAW_AUGENT_NOTES = '1';
   if (augentCalendarEnabled(session.agent_group_id, session.id)) env.NANOCLAW_AUGENT_CALENDAR = '1';
+  if (observationsControllerEnabled(session.agent_group_id, session.id)) env.NANOCLAW_OBSERVATIONS_CONTROLLER = '1';
   if (augentAtlEnabled(session.agent_group_id, session.id)) env.NANOCLAW_AUGENT_ATL = '1';
   if (augentFilesEnabled('WORKSPACE', session.agent_group_id, session.id)) env.NANOCLAW_AUGENT_WORKSPACE = '1';
   if (augentFilesEnabled('SYNC_FILES', session.agent_group_id, session.id)) env.NANOCLAW_AUGENT_SYNC_FILES = '1';
   if (hasAugentsMemoryTools(session.agent_group_id, session.id)) env.NANOCLAW_MEMORY_TOOLS = '1';
-  const webSearch = process.env.NANOCLAW_WEB_SEARCH_BACKEND;
-  if (containerConfig.provider === 'codex' &&
-      session.agent_group_id === process.env.NANOCLAW_WEB_SEARCH_GROUP_ID &&
+  const webSearch = compiled ? route?.features.web_search : process.env.NANOCLAW_WEB_SEARCH_BACKEND;
+  if (codex && (compiled || session.agent_group_id === process.env.NANOCLAW_WEB_SEARCH_GROUP_ID) &&
       (webSearch === 'off' || webSearch === 'provider' || webSearch === 'nanoclaw')) {
     env.NANOCLAW_WEB_SEARCH_BACKEND = webSearch;
   }
-  const observations = observationsConfig();
-  if (observations && observations.target.sessionId === session.id &&
-      observations.target.augentId === session.agent_group_id && containerConfig.provider === 'codex') {
-    if (process.env.NANOCLAW_SELF_WAKE === '1') env.NANOCLAW_SELF_WAKE = '1';
-    if (observations.leanCodex) env.NANOCLAW_CODEX_LEAN = '1';
-    if (observations.reminderPolicy) env.NANOCLAW_OBSERVATIONS_POLICY = observations.reminderPolicy;
-  }
+  const observations = observationRoute(session.agent_group_id, session.id);
+  if (compiled ? selfWakeEnabled(session.agent_group_id, session.id) :
+      observations && codex && !observations.ruleId && process.env.NANOCLAW_SELF_WAKE === '1')
+    env.NANOCLAW_SELF_WAKE = '1';
+  if (codex && (compiled ? route?.leanCodex : observations?.leanCodex)) env.NANOCLAW_CODEX_LEAN = '1';
+  if (codex && observations?.reminderPolicy) env.NANOCLAW_OBSERVATIONS_POLICY = observations.reminderPolicy;
   // The contributed lane (ContainerSpec.contributedEnv): registry-sourced env,
   // exempt from the credential-NAME check and still refused credential VALUES.
   // The model provider's contribution fills first, the gateway's second — a

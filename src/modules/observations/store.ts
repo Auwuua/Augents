@@ -2,6 +2,7 @@ import { closeSync, openSync } from 'node:fs';
 import Database from 'better-sqlite3';
 
 import type { ObservationEvent } from '../../observations/event.js';
+import type { Overrides } from './controller.js';
 import type { LiveScheduleState } from '../../observations/live-schedule.js';
 import type { ObservationStatusEntry } from '../../observations/status.js';
 import type { InboundEvent } from '../../channels/adapter.js';
@@ -54,6 +55,10 @@ export function openObservationStore(file: string) {
     put('schedule', state);
     if (entry) append(entry);
   });
+  const persistControls = db.transaction((scope: string, overrides: Overrides, state: LiveScheduleState) => {
+    put('routine-controls:' + scope, overrides);
+    put('schedule', state);
+  });
   const finish = db.transaction((id: string, outcome: 'posted' | 'skipped', entry: ObservationStatusEntry) => {
     const expected = outcome === 'posted' ? 'attempted' : null;
     if (
@@ -67,7 +72,24 @@ export function openObservationStore(file: string) {
     close() {
       db.close();
     },
-    readSchedule: (): LiveScheduleState => get<LiveScheduleState>('schedule') ?? {},
+
+    readSchedule: (owner?: string): LiveScheduleState => {
+      // Pre-controller checkpoints have no owner and belong to the installed route.
+      // On operator rebind, never apply the old agent's pending edits to the new route.
+      if (owner) {
+        const previous = get<string>('schedule-owner');
+        if (previous !== owner) {
+          db.transaction(() => {
+            if (previous) put('schedule', {});
+            put('schedule-owner', owner);
+          })();
+        }
+      }
+      return get<LiveScheduleState>('schedule') ?? {};
+    },
+    readOverrides: (scope: string): Overrides => get<Overrides>('routine-controls:' + scope) ?? {},
+    saveControls: (scope: string, overrides: Overrides, state: LiveScheduleState): void =>
+      persistControls(scope, overrides, state),
     saveCheck: (state: LiveScheduleState, entry?: ObservationStatusEntry) => save(state, entry),
     wake,
     reserve(event: ObservationEvent, session: string) {

@@ -27,7 +27,9 @@ import { getGatewayProvider } from './gateway-providers/index.js';
 import { routeInbound } from './router.js';
 import { log } from './log.js';
 import { enforceUpgradeTripwire } from './upgrade-state.js';
-import { observationRoutes, observationsConfig } from './modules/observations/config.js';
+import { selfWakeEnabled } from './augent-tool-policy.js';
+import { observationRoutes } from './modules/observations/config.js';
+import { configuredAugentRoutes } from './augent-route-policy.js';
 import type { createSlackDmRecovery } from './modules/slack-dm-recovery/host.js';
 
 // Response registry lives in response-registry.ts to break the
@@ -65,10 +67,15 @@ import {
 } from './channels/channel-registry.js';
 
 let stopGatewayAvailabilityMonitor: (() => void) | undefined;
-let slackDmRecovery: ReturnType<typeof createSlackDmRecovery> | undefined;
+const slackRecoveries: ReturnType<typeof createSlackDmRecovery>[] = [];
 
 async function main(): Promise<void> {
   log.info('NanoClaw starting');
+
+  // A present compiled manifest is authoritative, not a hint. Validate it
+  // before starting adapters or falling back to any legacy permissions.
+  const compiledRoutes = configuredAugentRoutes();
+  const obsRoutes = observationRoutes();
 
   // 0. Circuit breaker — backoff on rapid restarts
   await enforceStartupBackoff();
@@ -101,85 +108,96 @@ async function main(): Promise<void> {
   // Recovery is opt-in and independent of observations and model providers.
   const recoveryFile = process.env.NANOCLAW_SLACK_DM_RECOVERY_CONFIG;
   if (recoveryFile) {
-    try {
-      const { createSlackDmRecovery } = await import('./modules/slack-dm-recovery/host.js');
-      slackDmRecovery = createSlackDmRecovery(recoveryFile);
-      // eslint-disable-next-line no-catch-all/no-catch-all -- optional recovery must not disable the normal channel
-    } catch (err) {
-      log.warn('Slack DM recovery unavailable; normal channel setup remains enabled', { error: (err as Error)?.name });
+    const { createSlackDmRecovery } = await import('./modules/slack-dm-recovery/host.js');
+    // Independent histories and cursors; failure in one route does not
+    // block recovery of the other routes.
+    for (const route of compiledRoutes ?? [undefined]) {
+      try {
+        slackRecoveries.push(createSlackDmRecovery(recoveryFile, route?.target));
+        // eslint-disable-next-line no-catch-all/no-catch-all -- optional recovery must not disable the normal channel
+      } catch (err) {
+        log.warn('Slack DM recovery unavailable; normal channel setup remains enabled', {
+          error: (err as Error)?.name,
+        });
+      }
     }
   }
 
   // 2. Channel adapters
-  await initChannelAdapters((adapter: ChannelAdapter): ChannelSetup => {
-    return {
-      onInbound(platformId, threadId, message) {
-        const instance = adapter.instance ?? adapter.channelType;
-        if (slackDmRecovery?.acceptsLive(instance, platformId, threadId, message)) {
-          const recovery = slackDmRecovery;
-          return inboundReady
-            .then(() => recovery.acceptLive(message))
+  await initChannelAdapters(
+    (adapter: ChannelAdapter): ChannelSetup => {
+      return {
+        onInbound(platformId, threadId, message) {
+          const instance = adapter.instance ?? adapter.channelType;
+          const recovery = slackRecoveries.find((candidate) =>
+            candidate.acceptsLive(instance, platformId, threadId, message),
+          );
+          if (recovery) {
+            return inboundReady
+              .then(() => recovery.acceptLive(message))
+              .catch((err) => {
+                log.error('Failed to route recoverable Slack DM', { error: (err as Error)?.name });
+                throw err;
+              });
+          }
+          inboundReady
+            .then(() =>
+              routeInbound({
+                channelType: adapter.channelType,
+                // The one host-side stamping seam: adapters stay instance-blind,
+                // the host stamps the receiving instance on every inbound event.
+                instance,
+                platformId,
+                threadId,
+                message: {
+                  id: message.id,
+                  kind: message.kind,
+                  content: JSON.stringify(message.content),
+                  timestamp: message.timestamp,
+                  isMention: message.isMention,
+                  isGroup: message.isGroup,
+                },
+              }),
+            )
             .catch((err) => {
-              log.error('Failed to route recoverable Slack DM', { error: (err as Error)?.name });
-              throw err;
+              log.error('Failed to route inbound message', { channelType: adapter.channelType, err });
             });
-        }
-        inboundReady
-          .then(() =>
-            routeInbound({
-              channelType: adapter.channelType,
-              // The one host-side stamping seam: adapters stay instance-blind,
-              // the host stamps the receiving instance on every inbound event.
-              instance,
-              platformId,
-              threadId,
-              message: {
-                id: message.id,
-                kind: message.kind,
-                content: JSON.stringify(message.content),
-                timestamp: message.timestamp,
-                isMention: message.isMention,
-                isGroup: message.isGroup,
-              },
-            }),
-          )
-          .catch((err) => {
-            log.error('Failed to route inbound message', { channelType: adapter.channelType, err });
-          });
-      },
-      onInboundEvent(event) {
-        inboundReady
-          .then(() => routeInbound(event))
-          .catch((err) => {
-            log.error('Failed to route inbound event', {
-              sourceAdapter: adapter.channelType,
-              targetChannelType: event.channelType,
-              err,
+        },
+        onInboundEvent(event) {
+          inboundReady
+            .then(() => routeInbound(event))
+            .catch((err) => {
+              log.error('Failed to route inbound event', {
+                sourceAdapter: adapter.channelType,
+                targetChannelType: event.channelType,
+                err,
+              });
             });
+        },
+        onMetadata(platformId, name, isGroup) {
+          log.info('Channel metadata discovered', {
+            channelType: adapter.channelType,
+            platformId,
+            name,
+            isGroup,
           });
-      },
-      onMetadata(platformId, name, isGroup) {
-        log.info('Channel metadata discovered', {
-          channelType: adapter.channelType,
-          platformId,
-          name,
-          isGroup,
-        });
-      },
-      onAction(questionId, selectedOption, userId, address) {
-        return dispatchResponse({
-          questionId,
-          value: selectedOption,
-          userId,
-          channelType: adapter.channelType,
-          instance: address?.instance ?? adapter.instance ?? adapter.channelType,
-          messageId: address?.messageId,
-          platformId: address?.platformId ?? '',
-          threadId: address?.threadId ?? null,
-        });
-      },
-    };
-  }, slackDmRecovery?.instance);
+        },
+        onAction(questionId, selectedOption, userId, address) {
+          return dispatchResponse({
+            questionId,
+            value: selectedOption,
+            userId,
+            channelType: adapter.channelType,
+            instance: address?.instance ?? adapter.instance ?? adapter.channelType,
+            messageId: address?.messageId,
+            platformId: address?.platformId ?? '',
+            threadId: address?.threadId ?? null,
+          });
+        },
+      };
+    },
+    slackRecoveries.map((recovery) => recovery.instance),
+  );
 
   // 3. Delivery adapter bridge — dispatches to channel adapters by EXACT
   // registry key (instance ?? channelType): a named instance with an
@@ -203,9 +221,11 @@ async function main(): Promise<void> {
 
   // 6. Start registered host modules. Imports only registered callbacks; the
   // actual work begins here, after DB + delivery are ready and before polls.
-  if (observationRoutes().length) {
+  if (obsRoutes.length) {
     await import('./modules/observations/host.js');
-    if (observationsConfig() && process.env.NANOCLAW_SELF_WAKE === '1') await import('./modules/self-wake/host.js');
+    if (obsRoutes.some((route) => route.controllerEnabled)) await import('./observations-controller-host.js');
+    if (obsRoutes.some(({ target }) => selfWakeEnabled(target.augentId, target.sessionId)))
+      await import('./modules/self-wake/host.js');
   }
   await startHostModules({ db, deliveryAdapter, signal: hostAbortController.signal });
   releaseInbound();
@@ -223,7 +243,7 @@ async function main(): Promise<void> {
   await startCliServer();
 
   log.info('NanoClaw running');
-  void slackDmRecovery?.poll();
+  for (const recovery of slackRecoveries) void recovery.poll();
 
   // In the background, one group at a time: after an update the agent image is
   // new but groups with extra packages still run images built on the old one.
@@ -234,7 +254,7 @@ async function main(): Promise<void> {
 async function shutdown(signal: string): Promise<void> {
   log.info('Shutdown signal received', { signal });
   hostAbortController.abort();
-  await slackDmRecovery?.close();
+  await Promise.all(slackRecoveries.map((recovery) => recovery.close()));
   stopGatewayAvailabilityMonitor?.();
   await stopGatewayApprovalCoordinator();
   await abortGatewaySessionObservers();

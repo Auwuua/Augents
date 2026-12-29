@@ -29,6 +29,7 @@ const defaults: Required<StatusLabels> = {
     atl_authorization_paused: 'ATL 授权不可用',
     wake_admission_uncertain: '交接结果待确认',
     wake_rejected_window_ending: '窗口将结束，跳过',
+    // Preserve the label for historical check rows. New scans do not emit this outcome.
     focus_under_threshold: '连续专注未满一小时，跳过',
     sleep_confirmed_quiet: '进入静默',
     sleep_running: '用户睡眠中，延后复查',
