@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="540" viewBox="0 0 1440 540" role="img" aria-labelledby="title desc">
+  <title id="title">Augents system architecture</title>
+  <desc id="desc">Slack channels connect to a shared local Augents Host, which routes messages and wakes from Observations and the Augent Scheduler to separate Docker sessions. Each session uses the local OneCLI credential gateway to access the Codex model service.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="10" refY="5" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0,0 L10,5 L0,10 Z" fill="#62778a"/>
+    </marker>
+    <marker id="arrow-start" markerWidth="10" markerHeight="10" refX="0" refY="5" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M10,0 L0,5 L10,10 Z" fill="#62778a"/>
+    </marker>
+    <style>
+      text { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif; fill: #24384a; }
+      .eyebrow { font-size: 16px; font-weight: 650; fill: #66798a; letter-spacing: 1.3px; }
+      .title { font-size: 22px; font-weight: 650; }
+      .sub { font-size: 16px; fill: #516675; }
+      .edge { font-size: 19px; font-weight: 550; fill: #253341; }
+      .line { stroke: #62778a; stroke-width: 2.2; fill: none; stroke-linecap: round; stroke-linejoin: round; marker-end: url(#arrow); }
+      .branch { stroke: #62778a; stroke-width: 2.2; fill: none; stroke-linecap: round; }
+      .source { fill: #edf4f6; stroke: #8aafb9; stroke-width: 1.5; }
+      .module { fill: #e5f1ee; stroke: #7cad9c; stroke-width: 1.5; }
+      .channel { fill: #f1ecf7; stroke: #ad9ac5; stroke-width: 1.5; }
+      .cap { fill: #f5f8fb; stroke: #bccad6; stroke-width: 1.5; }
+    </style>
+  </defs>
+  <rect width="1440" height="540" rx="16" fill="#fff"/>
+
+  <!-- Local system boundary -->
+  <rect x="282" y="14" width="914" height="512" rx="18" fill="#f8fafc" stroke="#a9bbc9" stroke-width="1.5"/>
+  <text x="739" y="45" text-anchor="middle" class="title">Augents runtime</text>
+
+  <!-- Shared messaging entry point; the Host handles routing -->
+  <rect x="24" y="239" width="221" height="84" rx="13" class="channel"/>
+  <g transform="translate(39 266) scale(0.23622)" aria-hidden="true">
+    <path d="M27.2 80c0 7.3-5.9 13.2-13.2 13.2C6.7 93.2.8 87.3.8 80c0-7.3 5.9-13.2 13.2-13.2h13.2V80zm6.6 0c0-7.3 5.9-13.2 13.2-13.2 7.3 0 13.2 5.9 13.2 13.2v33c0 7.3-5.9 13.2-13.2 13.2-7.3 0-13.2-5.9-13.2-13.2V80z" fill="#E01E5A"/>
+  <path d="M47 27c-7.3 0-13.2-5.9-13.2-13.2C33.8 6.5 39.7.6 47 .6c7.3 0 13.2 5.9 13.2 13.2V27H47zm0 6.7c7.3 0 13.2 5.9 13.2 13.2 0 7.3-5.9 13.2-13.2 13.2H13.9C6.6 60.1.7 54.2.7 46.9c0-7.3 5.9-13.2 13.2-13.2H47z" fill="#36C5F0"/>
+  <path d="M99.9 46.9c0-7.3 5.9-13.2 13.2-13.2 7.3 0 13.2 5.9 13.2 13.2 0 7.3-5.9 13.2-13.2 13.2H99.9V46.9zm-6.6 0c0 7.3-5.9 13.2-13.2 13.2-7.3 0-13.2-5.9-13.2-13.2V13.8C66.9 6.5 72.8.6 80.1.6c7.3 0 13.2 5.9 13.2 13.2v33.1z" fill="#2EB67D"/>
+  <path d="M80.1 99.8c7.3 0 13.2 5.9 13.2 13.2 0 7.3-5.9 13.2-13.2 13.2-7.3 0-13.2-5.9-13.2-13.2V99.8h13.2zm0-6.6c-7.3 0-13.2-5.9-13.2-13.2 0-7.3 5.9-13.2 13.2-13.2h33.1c7.3 0 13.2 5.9 13.2 13.2 0 7.3-5.9 13.2-13.2 13.2H80.1z" fill="#ECB22E"/>
+  </g>
+  <text x="155" y="289" text-anchor="middle" class="title">Slack channels</text>
+  <path d="M245 281 H320" class="line" marker-start="url(#arrow-start)"/>
+
+  <!-- Shared host, with independent wake sources -->
+  <rect x="320" y="210" width="240" height="142" rx="15" fill="#254b69" stroke="#254b69" stroke-width="2"/>
+  <text x="440" y="264" text-anchor="middle" font-size="25" font-weight="700" style="fill:#fff">Augents Host</text>
+  <text x="440" y="290" text-anchor="middle" class="sub" style="fill:#d8e7f2">NanoClaw routing</text>
+  <text x="440" y="314" text-anchor="middle" class="sub" style="fill:#d8e7f2">Permissions &amp; delivery</text>
+
+  <rect x="320" y="71" width="240" height="77" rx="13" class="module"/>
+  <text x="440" y="117" text-anchor="middle" class="title">Observations</text>
+  <path d="M440 148 V210" class="line"/>
+  <text x="454" y="183" class="edge">Wake events</text>
+
+  <rect x="320" y="414" width="240" height="77" rx="13" class="module"/>
+  <text x="440" y="460" text-anchor="middle" class="title">Augent Scheduler</text>
+  <path d="M440 414 V352" class="line" marker-start="url(#arrow-start)"/>
+  <text x="454" y="389" class="edge">Scheduled tasks</text>
+
+  <!-- Separate execution sessions, one Docker runtime -->
+  <rect x="624" y="126" width="312" height="268" rx="15" fill="#edf4f6" stroke="#8aafb9" stroke-width="1.5"/>
+  <text x="780" y="155" text-anchor="middle" class="title">Docker runtime</text>
+  <rect x="641" y="185" width="278" height="84" rx="12" fill="#fff" stroke="#8aafb9" stroke-width="1.5"/>
+  <text x="780" y="219" text-anchor="middle" class="title">Assistant session</text>
+  <text x="780" y="244" text-anchor="middle" class="sub">Own persona, state &amp; workspace</text>
+  <rect x="641" y="292" width="278" height="84" rx="12" fill="#fff" stroke="#8aafb9" stroke-width="1.5"/>
+  <text x="780" y="326" text-anchor="middle" class="title">Friend session</text>
+  <text x="780" y="351" text-anchor="middle" class="sub">Own persona, state &amp; workspace</text>
+  <path d="M560 227 H641" class="line" marker-start="url(#arrow-start)"/>
+  <path d="M560 334 H641" class="line" marker-start="url(#arrow-start)"/>
+
+  <!-- Shared credential gateway and external model provider -->
+  <rect x="988" y="239" width="180" height="84" rx="13" class="cap"/>
+  <text x="1078" y="273" text-anchor="middle" class="title">OneCLI</text>
+  <text x="1078" y="298" text-anchor="middle" class="sub">Credential gateway</text>
+  <path d="M919 227 H955 Q962 227 962 234 V254 Q962 261 969 261 H988" class="line" marker-start="url(#arrow-start)"/>
+  <path d="M919 334 H955 Q962 334 962 327 V308 Q962 301 969 301 H988" class="line" marker-start="url(#arrow-start)"/>
+  <rect x="1242" y="239" width="174" height="84" rx="13" class="channel"/>
+  <text x="1329" y="273" text-anchor="middle" class="title">Codex</text>
+  <text x="1329" y="298" text-anchor="middle" class="sub">Model service</text>
+  <path d="M1168 281 H1242" class="line" marker-start="url(#arrow-start)"/>
+</svg>

@@ -58,7 +58,7 @@ In rough order of safety:
 - **Add a file**: safest. New code in the skill's own files, or fetched from a registry branch (`git show origin/<branch>:path > path`).
 - **Append to a file**: an import in a barrel, a line in `.env`, an entry at the end of a list.
 - **Edit a value in JSON**: e.g. a `package.json` field.
-- **Add a dependency**, pinned to an exact version. Then run `pnpm run skill-pins:generate` and commit `.github/skill-pins/`: it mirrors every skill pin so Dependabot can see it, and CI fails while it is stale.
+- **Add a dependency**, pinned to an exact version. Then run `pnpm run skill-pins:generate` and commit `.github/skill-pins/`: it mirrors every skill pin for dependency tracking and validation. Use `pnpm run skill-pins:check` to detect drift locally.
 - **Insert into existing code (an "integration point")**: the one risky move. Keep it to a line or two that *calls* code living in the skill's own files, never an inlined block of logic. A skill full of these is a smell.
 
 Fetching from a registry branch is **additive, never a merge**. `git fetch origin <branch>` then `git show origin/<branch>:path > path` per file. Never `git merge` a registry branch into an install.
@@ -96,7 +96,7 @@ A skill-only provider (`offered: 'false'`) must not copy a `setup/providers/<nam
 
 **Conformance test.** Every provider that declares a runtime contract proves it from its own `container/agent-runner/src/providers/<name>.conformance.test.ts`, calling `defineProviderConformance(name, contract, { probes? })` with the probe fixtures its resolves need — that knowledge is the provider's, so core runs no generic sweep over registered contracts, and Claude proves its own the same way. The file is part of the payload a provider skill copies; the install verifier (`scripts/provider-contract-verifier.ts`) runs it and fails when a declared provider ships none.
 
-**Payload completeness.** The skill's `payload/` must carry every file its `nc:copy` block lists (including the `provider-contracts/<name>.ts` declarations and the `<name>.conformance.test.ts`), so the payload and the SKILL.md that lists it land in the same PR; a missing file fails `/add-<name>` at its copy step, and the registry-skills CI jobs that apply the skill fail with it.
+**Payload completeness.** The skill's `payload/` must carry every file its `nc:copy` block lists (including the `provider-contracts/<name>.ts` declarations and the `<name>.conformance.test.ts`), so the payload and the SKILL.md that lists it land in the same PR; a missing file fails `/add-<name>` at its copy step, as well as the registry skill tests that apply it.
 
 ---
 

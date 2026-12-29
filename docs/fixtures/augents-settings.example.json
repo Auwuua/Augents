@@ -24,7 +24,7 @@
     "observations_mode": "caretaker"
   },
   "AugentB": {
-    "name": "Companion",
+    "name": "Friend",
     "enabled": false,
     "features": {
       "schedule_checkin": true,

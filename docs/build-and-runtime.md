@@ -10,7 +10,7 @@ NanoClaw runs a split stack: the host is Node + pnpm, the agent container is Bun
 Host and container each have their own package tree:
 
 ```
-/                             pnpm + Node 22
+/                             pnpm + Node 24
   pnpm-lock.yaml              host deps (channels, Chat SDK, Baileys, better-sqlite3, etc.)
   pnpm-workspace.yaml         minimumReleaseAge + onlyBuiltDependencies policy
 
@@ -28,7 +28,7 @@ The container image also has pnpm + Node inside for global CLIs (`@anthropic-ai/
 | Host | `pnpm-lock.yaml` | pnpm 10 | `pnpm install` |
 | Agent-runner | `container/agent-runner/bun.lock` | Bun 1.3+ | `cd container/agent-runner && bun install` |
 
-Both are committed. CI and the Dockerfile run `--frozen-lockfile` variants — any drift between `package.json` and lockfile fails the build.
+Both are committed. The Augents build and Dockerfile run `--frozen-lockfile` variants — any drift between `package.json` and lockfile fails the build.
 
 ## Supply chain
 
@@ -37,7 +37,7 @@ Both are committed. CI and the Dockerfile run `--frozen-lockfile` variants — a
 
 ## Image build surface
 
-`container/Dockerfile` is a single-stage build on `node:22.23.5-slim`:
+`container/Dockerfile` is a single-stage build on `node:24.24.0-slim`:
 
 - **Pinned base** — tag and multi-arch digest, bumped together, at or above the minimum in `setup/lib/node-version.sh`.
 - **Pinned ARGs** — `BUN_VERSION`, `PNPM_VERSION`, `NPM_VERSION`, `INSTALL_CJK_FONTS`. Bump deliberately in PRs. Global CLI versions (`@anthropic-ai/claude-code`, `agent-browser`, `vercel`) are pinned separately in `container/cli-tools.json`, not as ARGs.
@@ -54,9 +54,9 @@ Both are committed. CI and the Dockerfile run `--frozen-lockfile` variants — a
 
 Both paths end with Bun running the same source file from `/app/src/index.ts`.
 
-## CI shape
+## Local development checks
 
-`.github/workflows/ci.yml` installs both Node (with pnpm cache) and Bun, then runs in order:
+Augents does not ship GitHub Actions workflows. To validate changes locally, use a checkout where Node, pnpm and Bun are available, then run the applicable checks:
 
 1. `pnpm install --frozen-lockfile` (host)
 2. `bun install --frozen-lockfile` in `container/agent-runner/` (container)
@@ -66,7 +66,8 @@ Both paths end with Bun running the same source file from `/app/src/index.ts`.
 6. `pnpm exec vitest run` (host tests)
 7. `bun test` in `container/agent-runner/` (container tests)
 
-Any failure fails the PR.
+For changes to the Augents setup and deployment scripts, also run
+`node --test scripts/augents/*.test.mjs`. See the [installation guide](augents-deployment.md#first-installation) for the assembled-checkout enrollment test and Docker build.
 
 ## Key invariants
 

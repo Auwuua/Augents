@@ -5,7 +5,7 @@
  *   beta              newest vX.Y.Z-beta.N or vX.Y.Z-rc.N tag newer than stable, else stable
  *   edge              tip of the remote's main branch
  *
- * release.yml creates the annotated tag only when it publishes the release, so
+ * NanoClaw's upstream release workflow creates the annotated tag only when it publishes the release, so
  * the tag list is the release list. Set NANOCLAW_UPDATE_CHANNEL in .env;
  * `prepare --channel` overrides it once.
  */

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
-// Harvests the optional fenced `release-note` block that the v2 pull request
-// template (marker `nanoclaw-pr-template:v2`) asks contributors to fill in, and
+// Harvests the optional fenced `release-note` block that the pull request
+// template asks contributors to fill in, and
 // renders a draft changelog section for a maintainer to edit.
 //
 // This tool never writes CHANGELOG.md. It prints a draft to stdout; moving any
@@ -10,8 +10,8 @@
 import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 
-// Canonical order. Kept byte-identical to MANAGED_KINDS in
-// .github/workflows/label-pr.yml — a PR carrying several kind labels is
+// Canonical order for the optional kind labels inherited from NanoClaw.
+// A PR carrying several kind labels is
 // grouped under the first one listed here, so grouping is deterministic.
 export const MANAGED_KINDS = ['kind/bug', 'kind/feature', 'kind/documentation', 'kind/cleanup', 'kind/hardening'];
 
@@ -25,8 +25,7 @@ export const KIND_HEADINGS = {
 
 export const UNLABELLED_HEADING = 'Unlabelled';
 
-// The literal prompt shipped inside the template's fence. A contributor who
-// never touched the block leaves this behind; it is not a release note.
+// A legacy upstream template prompt; it is not a release note.
 const TEMPLATE_PLACEHOLDER =
   'Optional: one user-facing line for the changelog. Skip it and a maintainer will write one.';
 

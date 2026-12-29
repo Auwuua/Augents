@@ -244,7 +244,7 @@ export function main(argv) {
     );
   }
 
-  // Reads no repository files: release.yml runs this from its own commit against any target.
+  // Reads no repository files: The upstream release automation ran this from its own commit against any target.
   if (command === 'order') {
     const [tagListPath] = args;
     if (!tagListPath) {
