@@ -250,7 +250,6 @@ nanoclaw/
 ├── README.md                      # User documentation
 ├── package.json                   # Node.js dependencies
 ├── tsconfig.json                  # TypeScript configuration
-├── .mcp.json                      # MCP server configuration (reference)
 ├── .gitignore
 │
 ├── src/

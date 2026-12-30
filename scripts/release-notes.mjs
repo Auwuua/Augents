@@ -5,7 +5,7 @@
 // renders a draft changelog section for a maintainer to edit.
 //
 // This tool never writes CHANGELOG.md. It prints a draft to stdout; moving any
-// of it into the changelog stays a deliberate human edit, per RELEASING.md.
+// of it into the changelog stays a deliberate human edit, per docs/releasing.md.
 
 import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';

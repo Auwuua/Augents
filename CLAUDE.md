@@ -15,7 +15,7 @@ If you are a fresh install (you ran `git clone`, not `git pull`) and there are n
 
 # NanoClaw
 
-Personal AI assistant. See the [upstream README](README.nanoclaw.md) for NanoClaw philosophy and setup, or [Augents README](README.md) for this framework's own deployment. Architecture lives in `docs/`.
+Personal AI assistant. See the [upstream README](docs/upstream/README.md) for NanoClaw philosophy and setup, or [Augents README](README.md) for this framework's own deployment. Architecture lives in `docs/`.
 
 ## Quick Context
 

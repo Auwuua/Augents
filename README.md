@@ -103,4 +103,4 @@ The two-role deployment has been exercised in real conversations. Fresh setup an
 
 Augents extends [NanoClaw](https://github.com/nanocoai/nanoclaw), based on upstream `v2026.11.0`. NanoClaw provides the agent lifecycle, isolated execution, messaging, and model integration. Augents builds on that foundation with proactive Observations, agent self-awakening, personal tools, and configurable roles.
 
-See the [original NanoClaw README](README.nanoclaw.md) for upstream reference. Augents retains NanoClaw's [MIT license](LICENSE) and original copyright notice.
+See the [original NanoClaw README](docs/upstream/README.md) and [upstream contributors](docs/upstream/CONTRIBUTORS.md) for reference. Augents retains NanoClaw's [MIT license](LICENSE) and original copyright notice.
