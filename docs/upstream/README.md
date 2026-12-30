@@ -63,29 +63,7 @@ bash nanoclaw.sh
 
 If a wizard step fails, setup can hand it to Claude Code (or to Codex or OpenCode, if you picked one of those) to diagnose, then retry from where it broke.
 
-<details>
-<summary><strong>Migrating from NanoClaw v1?</strong></summary>
-
-Run it from a fresh v2 checkout. Clone v2 into a separate parent folder (your v1 checkout is likely `~/nanoclaw`) and point the script at it:
-
-```bash
-mkdir -p ~/v2 && cd ~/v2
-git clone https://github.com/nanocoai/nanoclaw.git
-cd nanoclaw
-NANOCLAW_V1_PATH=~/nanoclaw bash migrate-v2.sh
-```
-
-`migrate-v2.sh` finds your v1 install (sibling directory, or `NANOCLAW_V1_PATH=/path/to/nanoclaw`), migrates state into the v2 checkout, then `exec`s into Claude Code, if it is installed, to finish the parts that need judgment (owner seeding, shared-memory migration, fork-customisation replay).
-
-Run the script directly, not from inside a coding agent session — the deterministic side needs interactive prompts and real shell I/O for Node/pnpm bootstrap, Docker, the credential gateway, and the container build.
-
-**What it does:** merges `.env`, seeds the v2 DB from `registered_groups`, copies group folders + session data + active scheduled tasks (it skips paused tasks, and tasks it cannot match to a migrated chat or whose schedule it cannot convert), installs the GitHub adapter if you select GitHub, copies channel auth state (including the Baileys keystore for WhatsApp — LID mapping is now resolved per-message by the Baileys v7 adapter, not migrated), builds or pulls the agent container.
-
-**What it doesn't:** switch services without asking. If your v1 service is running, it asks whether to *"switch to v2"* and lets you revert. Once you keep v2, or if v1 wasn't running, it stops the v1 service and keeps its unit file or plist for rollback. On Linux it is also disabled; on macOS the plist can load it again at the next login. Your v1 files are only read.
-
-See [docs/v1-to-v2-changes.md](../v1-to-v2-changes.md) for what's different and [docs/migration-dev.md](../migration-dev.md) for development notes.
-
-</details>
+> **Legacy NanoClaw v1:** The original upstream README describes a one-time v1-to-v2 migration. Augents does not ship or support that migration toolchain; use a separate fresh Augents deployment. For historical information, consult the [upstream v2 architecture comparison](https://github.com/nanocoai/nanoclaw/blob/v2026.11.0/docs/v1-to-v2-changes.md).
 
 ## Philosophy
 

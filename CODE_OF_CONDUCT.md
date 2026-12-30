@@ -1,8 +1,10 @@
 # Contributor Covenant Code of Conduct
 
+The Contributor Covenant Code of Conduct adopted by NanoClaw is retained for Augents. Each project is responsible for its own community and reporting channels.
+
 ## Our Pledge
 
-We as members, contributors, and leaders of Augents pledge to make participation in our
+We as members, contributors, and leaders pledge to make participation in our
 community a harassment-free experience for everyone, regardless of age, body
 size, visible or invisible disability, ethnicity, sex characteristics, gender
 identity and expression, level of experience, education, socio-economic status,
@@ -58,12 +60,14 @@ representative at an online or offline event.
 
 ## Enforcement
 
+**NanoClaw (upstream community only):**
+
 Instances of abusive, harassing, or otherwise unacceptable behavior may be
-reported to the Augents repository maintainers. Use GitHub's reporting tools
-when reporting misconduct on GitHub. Do not post sensitive personal details
-in public issues or pull requests. If a private maintainer contact has not yet
-been provided, ask for one without sharing the details publicly.
-All complaints will be reviewed and investigated fairly.
+reported to the community leaders responsible for enforcement at
+community@nanoclaw.dev.
+All complaints will be reviewed and investigated promptly and fairly.
+
+**Augents:** Report Augents community concerns to the Augents repository maintainers. Use GitHub's reporting tools for misconduct on GitHub. If a private maintainer contact is not available, ask for one without posting sensitive personal details publicly. Do not send Augents-specific reports to the upstream NanoClaw contact.
 
 All community leaders are obligated to respect the privacy and security of the
 reporter of any incident.

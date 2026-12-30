@@ -220,7 +220,7 @@ esac
 # locally-present, registry-qualified ref with the registry unreachable fails
 # outright, while `docker image inspect` on it succeeds. Without this, registry
 # reachability becomes a hard dependency of every ./container/build.sh caller:
-# ~15 /add-* skills, /update-nanoclaw and migrate-v2.sh.
+# ~15 /add-* skills and /update-nanoclaw.
 if ${CONTAINER_RUNTIME} image inspect "$REF" >/dev/null 2>&1; then
     echo "Already present locally: ${REF}"
 else

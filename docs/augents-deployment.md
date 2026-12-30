@@ -10,6 +10,11 @@ Augents tools, and retains its private files and state.
 
 ## First installation
 
+Use a fresh Augents deployment. The one-time NanoClaw v1-to-v2 migration
+is not supported by this project; keep any legacy NanoClaw v1 installation
+and its state separate. The later in-place migration section applies to
+existing Augents deployments only.
+
 Requirements: a Git checkout of Framework, Node 24, the pnpm version declared
 in `package.json`, Docker running, and a Bash-compatible terminal. This release uses Codex via
 OneCLI and Slack Socket Mode. Calendar is optional (macOS 14+). No Codex
