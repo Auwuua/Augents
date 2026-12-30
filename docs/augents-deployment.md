@@ -22,16 +22,14 @@ Desktop or existing Codex CLI installation is required.
 
 ### 1. Create the private deployment and build
 
-Once the Augents repository contains the release, clone it into a new directory
-and enter the checkout:
+Clone Augents into a new directory and enter the checkout:
 
 ```sh
 git clone https://github.com/Auwuua/Augents.git Framework
 cd Framework
 ```
 
-Use an account with repository access if the repository is still private. For
-a reproducible installation, select the desired release before continuing.
+For a reproducible installation, select the desired release before continuing.
 
 The commands below create a **new, nonexistent** Deployment directory beside
 the Framework checkout. Choose a different path if that directory already exists:

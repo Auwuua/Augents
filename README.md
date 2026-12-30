@@ -1,5 +1,7 @@
 # Augents
 
+English · [中文](README.zh-CN.md)
+
 **Augents** (Auwuua's agents) is a framework for always-on, proactive personal agents with customizable personalities and capabilities. Built on NanoClaw, Augents run locally in Docker containers and interact with you through Slack.
 
 Augents can wake themselves up, work on tasks independently, remember what matters, and reach out when appropriate. Run an assistant, a friend, or create your own Augents with different roles.
@@ -20,7 +22,7 @@ The **Observations module** gives the Assistant opportunities to act throughout 
 - **Day:** check in when useful, help you remember commitments, or suggest a break during a long work session.
 - **Bedtime:** remind you to wind down and keep a healthy routine.
 
-You can also ask it to remind you to leave for an appointment at 4 pm. The Assistant can schedule its own wake for that task.
+You can also ask it to remind you for something at a specific time. The Assistant can schedule its own wake for that task.
 
 ### Friend Augent
 
@@ -88,9 +90,16 @@ Augents runs on top of the NanoClaw agent runtime. A single Host connects Slack 
 
 The current model integration uses Codex through the OneCLI credential gateway. The framework and durable state run locally, while messages and information needed for model calls or external tools may be sent to the corresponding services.
 
-## Project status
+## Roadmap
 
-The two-role deployment has been exercised in real conversations. Fresh setup and enrollment have passed isolated tests with synthetic Slack responses; end-to-end validation of a new installation with live Slack and model credentials is still in progress.
+Augents is under active development, with the goal of giving personal agents more ways to act independently and become useful companions in everyday life. Planned features include:
+
+- Support for more messaging platforms, such as Discord and WeChat.
+- More flexible and effective long-term memory mechanisms.
+- Broader model and data-source integrations to support different personal workflows.
+- Browser and mobile device capabilities for Augents to interact with apps and the web directly.
+
+If you are interested in building the future of personal agents, contributions and new ideas are welcome!
 
 ## Further reading
 
